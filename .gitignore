@@ -1,0 +1,14 @@
+.DS_Store
+.Rprofile
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+.vscode/settings.json
+renv/library/
+renv/local/
+renv/cellar/
+renv/lock/
+renv/python/
+renv/sandbox/
+renv/staging/
