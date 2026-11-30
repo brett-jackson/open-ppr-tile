@@ -1,5 +1,5 @@
 # Ensure spatial data is complete
-source("preprocessing.R")
+source("src/preprocessing.R")
 
 # Read PLSS quarters from .gpkg
 quarters <- st_read("data/plss/plss_quarters_5070.gpkg", quiet = TRUE)
