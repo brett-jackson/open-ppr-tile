@@ -23,3 +23,10 @@ grid_points <- st_as_sf(sample_df, coords = c("x", "y"), crs = st_crs(quarters),
 hits <- st_within(grid_points, quarters)
 inside <- mapply(`%in%`, grid_points$qtr_idx, hits)
 grid_points <- grid_points[inside, ]
+
+# Filter out non-cropland quarters and points
+source("src/usda_cdl.R")
+cdl_filtered <- filter_stable_cropland(quarters, grid_points)
+quarters     <- cdl_filtered$quarters
+grid_points  <- cdl_filtered$grid_points
+
