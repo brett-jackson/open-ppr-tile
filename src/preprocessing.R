@@ -26,32 +26,37 @@ finished_geoids <- if (file.exists(plss_gpkg_path)) {
 missing_counties <- counties_5070[!counties_5070$GEOID %in% finished_geoids, ]
 # Get remaining counties
 if (nrow(missing_counties) > 0) {
-    # Source PLSS functions
-    source("src/plss.R")
     # Create directory for county files
     dir.create("data/plss/counties", recursive = TRUE, showWarnings = FALSE)
-    # Download PLSS aliquots from ArcGIS REST API and format as quarters
-    mclapply(seq_len(nrow(missing_counties)), function(i) {
+    cluster <- makeCluster(6,outfile = "")
+    # Source PLSS functions
+    clusterEvalQ(cluster, source("src/plss.R"))
+    clusterExport(cluster, "missing_counties")
+    # Download PLSS aliquots from ArcGIS REST API and format as quarters, in parallel
+    parLapply(cluster, seq_len(nrow(missing_counties)), function(i) {
         county <- missing_counties[i, ]
         county_file <- file.path("data/plss/counties", paste0(county$GEOID, ".gpkg"))
+        if (file.exists(county_file)) return(TRUE)
         tryCatch({
             plss_quarters <- download_plss_quarters(county)
             if (is.null(plss_quarters) || nrow(plss_quarters) == 0) return(FALSE)
-            # Add GEOID to quarters
             plss_quarters$GEOID <- county$GEOID
-            # Consistent geometry typing
+            # Handle different geometry types
+            is_gc <- st_geometry_type(plss_quarters) == "GEOMETRYCOLLECTION"
+            if (any(is_gc)) {
+                plss_quarters[is_gc, ] <- st_collection_extract(plss_quarters[is_gc, ], "POLYGON")
+            }
             plss_quarters <- st_cast(plss_quarters, "MULTIPOLYGON")
-            # Write or append transformed quarters to combined .gpkg file
-            tmp <- paste0(county_file, ".tmp")
-            st_write(plss_quarters, tmp, layer = "plss_quarters", driver = "GPKG", quiet = TRUE)
+            # Write temporary file
+            tmp <- file.path("data/plss/counties", paste0(county$GEOID, "_tmp.gpkg"))
+            st_write(plss_quarters, tmp, layer = "plss_quarters", driver = "GPKG", delete_dsn = TRUE, quiet = TRUE)
             file.rename(tmp, county_file)
-            # Print update
             message("[done] ", county$NAME, " (", county$GEOID, ")")
-        },error = function(e) {
-            message("[FAIL] ", county$NAME, " (", county$GEOID, "): ", conditionMessage(e))
-            FALSE
+        }, error = function(e) {
+            message("[FAIL] ", county$NAME, ": ", conditionMessage(e))
         })
-    }, mc.cores = 6)
+    })
+    stopCluster(cluster)
     # Merge counties into combined .gpkg
     for (i in seq_len(nrow(missing_counties))) {
         geoid <- missing_counties$GEOID[i]
