@@ -18,10 +18,15 @@
 #    (`drop_noncrop_points = FALSE`), all in-polygon points of retained
 #    quarters are kept so downstream soil, DEM, and satellite wet-spot
 #    contrasts preserve full within-field geometry.
+# 4. Per-county Parquet caching: Results are saved atomically per county
+#    (`GEOID`) under `cache_dir` (`<GEOID>_quarters.parquet` and
+#    `<GEOID>_points.parquet`) and reloaded automatically on subsequent runs
+#    so CDL STAC/COG queries are never repeated unnecessarily.
 
 library(sf)
 library(rstac)
 library(terra)
+library(arrow)
 
 # Planetary Computer STAC endpoint for USDA Cropland Data Layer (2017-2021)
 CDL_STAC_URL <- "https://planetarycomputer.microsoft.com/api/stac/v1"
@@ -305,62 +310,48 @@ modal_cultivated_cdl <- function(codes) {
     as.integer(names(tab)[which.max(tab)])
 }
 
-# Screen stencil points and PLSS quarters for stable cropland via USDA CDL (2017-2021)
-# - quarters: sf data.frame of PLSS quarters
-# - grid_points: sf data.frame of stencil points with column `qtr_idx` referencing row of `quarters`
-# - drop_noncrop_points: FALSE (default) keeps all stencil points belonging to retained quarters
-#   so downstream soil/DEM/satellite wet-spot contrasts preserve full within-field geometry;
-#   TRUE additionally drops individual non-cropland stencil points inside retained quarters.
-# - verbose: TRUE prints progress updates, timing, and filtering summary statistics.
-# Returns list(
-#   quarters    = <filtered sf>,
-#   grid_points = <filtered sf with re-indexed qtr_idx>,
-#   stats       = <named list of counts, percentages, crop breakdown, and elapsed seconds>
-# )
-filter_stable_cropland <- function(
+# Build deterministic per-quarter key for joining cached Parquets back to sf polygons
+make_unit_key <- function(quarters) {
+    key_cols <- c("GEOID", "PLSSID", "FRSTDIVID", "quarter_code")
+    if (all(key_cols %in% names(quarters))) {
+        return(paste(
+            quarters$GEOID, quarters$PLSSID, quarters$FRSTDIVID, quarters$quarter_code,
+            sep = "|"
+        ))
+    }
+    as.character(seq_len(nrow(quarters)))
+}
+
+# Atomic Parquet write (write to temporary file, then rename)
+write_parquet_atomic <- function(df, path) {
+    tmp <- paste0(path, ".tmp")
+    on.exit(if (file.exists(tmp)) unlink(tmp), add = TRUE)
+    write_parquet(df, tmp)
+    ok <- file.rename(tmp, path)
+    if (!ok) stop(sprintf("Failed to rename temporary Parquet '%s' -> '%s'", tmp, path))
+    invisible(path)
+}
+
+# Cache file paths for a single county GEOID
+cdl_cache_paths <- function(cache_dir, geoid) {
+    list(
+        quarters = file.path(cache_dir, paste0(geoid, "_quarters.parquet")),
+        points   = file.path(cache_dir, paste0(geoid, "_points.parquet"))
+    )
+}
+
+# Core uncached CDL screening for a single batch (typically one county)
+filter_stable_cropland_batch <- function(
     quarters,
     grid_points,
     years = 2017:2021,
     min_cult_frac = 0.75,
     min_stable_share = 0.50,
     overview_level = 1L,
-    drop_noncrop_points = FALSE,
     verbose = TRUE
 ) {
-    t_start <- proc.time()[["elapsed"]]
     n_q_in <- nrow(quarters)
     n_pts_in <- nrow(grid_points)
-
-    if (n_q_in == 0L || n_pts_in == 0L) {
-        quarters$stable_share <- numeric(0)
-        quarters$cdl_latest <- integer(0)
-        quarters$crop_2024 <- character(0)
-        elapsed_sec <- proc.time()[["elapsed"]] - t_start
-        stats <- list(
-            quarters_in       = n_q_in,
-            quarters_kept     = 0L,
-            quarters_removed  = n_q_in,
-            quarters_kept_pct = 0.0,
-            points_in         = n_pts_in,
-            points_kept       = 0L,
-            points_removed    = n_pts_in,
-            points_kept_pct   = 0.0,
-            stable_points     = 0L,
-            crop_counts       = integer(0),
-            elapsed_sec       = round(elapsed_sec, 2)
-        )
-        if (isTRUE(verbose)) {
-            message(sprintf("[CDL] Empty input (%d quarters, %d points); skipped (%.2fs)", n_q_in, n_pts_in, elapsed_sec))
-        }
-        return(list(quarters = quarters[0, ], grid_points = grid_points[0, ], stats = stats))
-    }
-
-    if (isTRUE(verbose)) {
-        message(sprintf(
-            "[CDL] Starting stable-cropland screen on %s quarters (%s stencil points)...",
-            format(n_q_in, big.mark = ","), format(n_pts_in, big.mark = ",")
-        ))
-    }
 
     t_sample_start <- proc.time()[["elapsed"]]
     cdl_mat <- sample_cdl_points(
@@ -374,13 +365,6 @@ filter_stable_cropland <- function(
     n_avail <- ncol(cdl_mat)
     min_cult_yrs <- max(1L, as.integer(ceiling(min_cult_frac * n_avail)))
 
-    if (isTRUE(verbose)) {
-        message(sprintf(
-            "[CDL] Aggregating stability (point >= %d/%d cultivated yrs; quarter >= %.0f%% stable points)...",
-            min_cult_yrs, n_avail, 100 * min_stable_share
-        ))
-    }
-
     # Point-level cultivated year count & most recent cultivated code
     is_cult <- !is.na(cdl_mat) & cdl_mat > 0L & !(cdl_mat %in% NON_CROP_CDL)
     cult_yrs <- rowSums(is_cult)
@@ -392,10 +376,6 @@ filter_stable_cropland <- function(
         col_cult <- is_cult[, j]
         latest_cdl[col_cult] <- col_vals[col_cult]
     }
-
-    grid_points$cult_yrs <- as.integer(cult_yrs)
-    grid_points$is_stable_crop <- pt_stable
-    grid_points$latest_cdl <- latest_cdl
 
     # Quarter-level aggregation across each quarter's in-polygon stencil points
     q_idx <- grid_points$qtr_idx
@@ -418,29 +398,381 @@ filter_stable_cropland <- function(
         }
     }
 
-    # Filter quarters and attach CDL attributes
-    quarters_out <- quarters[keep_q, ]
-    quarters_out$stable_share <- round(stable_share[keep_q], 4)
-    quarters_out$cdl_latest <- cdl_latest_q
-    quarters_out$crop_2024 <- classify_cdl_crop(cdl_latest_q)
+    # Build plain data.frame representations for Parquet caching (always storing
+    # all in-polygon points of retained quarters so drop_noncrop_points can be
+    # applied cleanly at load time)
+    q_kept <- quarters[keep_q, ]
+    q_df <- if (inherits(q_kept, "sf")) st_drop_geometry(q_kept) else as.data.frame(q_kept)
+    q_df$unit_key <- make_unit_key(q_kept)
+    if (!all(c("cx", "cy") %in% names(q_df))) {
+        if (inherits(q_kept, "sf") && nrow(q_kept) > 0L) {
+            ctr <- st_coordinates(st_point_on_surface(st_geometry(q_kept)))
+            q_df$cx <- as.numeric(ctr[, "X"])
+            q_df$cy <- as.numeric(ctr[, "Y"])
+        } else {
+            q_df$cx <- numeric(nrow(q_df))
+            q_df$cy <- numeric(nrow(q_df))
+        }
+    }
+    q_df$stable_share <- round(stable_share[keep_q], 4)
+    q_df$cdl_latest <- as.integer(cdl_latest_q)
+    q_df$crop_2024 <- classify_cdl_crop(cdl_latest_q)
 
-    # Filter grid_points to retained quarters and remap qtr_idx to 1..nrow(quarters_out)
-    new_q_idx <- match(grid_points$qtr_idx, keep_q)
+    new_q_idx <- match(q_idx, keep_q)
     keep_pts <- !is.na(new_q_idx)
-    if (isTRUE(drop_noncrop_points)) {
-        keep_pts <- keep_pts & grid_points$is_stable_crop
+
+    p_kept <- grid_points[keep_pts, ]
+    p_df <- if (inherits(p_kept, "sf")) st_drop_geometry(p_kept) else as.data.frame(p_kept)
+    if (!all(c("x", "y") %in% names(p_df)) && inherits(p_kept, "sf") && nrow(p_kept) > 0L) {
+        xy <- st_coordinates(p_kept)
+        p_df$x <- as.numeric(xy[, "X"])
+        p_df$y <- as.numeric(xy[, "Y"])
+    }
+    p_df$qtr_idx <- as.integer(new_q_idx[keep_pts])
+    p_df$cult_yrs <- as.integer(cult_yrs[keep_pts])
+    p_df$is_stable_crop <- as.logical(pt_stable[keep_pts])
+    p_df$latest_cdl <- as.integer(latest_cdl[keep_pts])
+    if ("GEOID" %in% names(q_df) && !"GEOID" %in% names(p_df)) {
+        p_df$GEOID <- if (nrow(p_df) > 0L) q_df$GEOID[p_df$qtr_idx] else character(0)
     }
 
-    grid_points_out <- grid_points[keep_pts, ]
-    grid_points_out$qtr_idx <- new_q_idx[keep_pts]
+    list(
+        quarters_df   = q_df,
+        points_df     = p_df,
+        keep_q        = keep_q,
+        sample_sec    = sample_sec,
+        stable_points = sum(pt_stable)
+    )
+}
+
+# Load cached per-county CDL Parquets directly (no PLSS .gpkg read needed)
+# Returns list(quarters = <data.frame or sf>, grid_points = <data.frame or sf>)
+load_cdl_cache <- function(
+    cache_dir = "data/cdl/counties",
+    geoids = NULL,
+    drop_noncrop_points = FALSE,
+    as_sf = FALSE
+) {
+    if (!dir.exists(cache_dir)) {
+        stop(sprintf("CDL cache directory does not exist: '%s'", cache_dir))
+    }
+
+    if (is.null(geoids)) {
+        q_files <- sort(list.files(cache_dir, pattern = "_quarters\\.parquet$", full.names = FALSE))
+        geoids <- sub("_quarters\\.parquet$", "", q_files)
+    }
+    geoids <- unique(as.character(geoids))
+
+    q_list <- vector("list", length(geoids))
+    p_list <- vector("list", length(geoids))
+    q_offset <- 0L
+
+    for (k in seq_along(geoids)) {
+        paths <- cdl_cache_paths(cache_dir, geoids[k])
+        if (!file.exists(paths$quarters) || !file.exists(paths$points)) {
+            stop(sprintf("Missing CDL cache Parquet(s) for GEOID '%s' in '%s'", geoids[k], cache_dir))
+        }
+        q_df <- as.data.frame(read_parquet(paths$quarters))
+        p_df <- as.data.frame(read_parquet(paths$points))
+
+        if (nrow(p_df) > 0L) {
+            p_df$qtr_idx <- as.integer(p_df$qtr_idx) + q_offset
+            if (isTRUE(drop_noncrop_points)) {
+                p_df <- p_df[p_df$is_stable_crop, , drop = FALSE]
+            }
+        }
+        q_offset <- q_offset + nrow(q_df)
+        q_list[[k]] <- q_df
+        p_list[[k]] <- p_df
+    }
+
+    quarters_df <- do.call(rbind, q_list)
+    points_df <- do.call(rbind, p_list)
+    rownames(quarters_df) <- NULL
+    rownames(points_df) <- NULL
+
+    if (isTRUE(as_sf)) {
+        quarters_out <- if (nrow(quarters_df) > 0L) {
+            st_as_sf(quarters_df, coords = c("cx", "cy"), crs = 5070, remove = FALSE)
+        } else {
+            st_sf(quarters_df, geometry = st_sfc(crs = 5070))
+        }
+        points_out <- if (nrow(points_df) > 0L) {
+            st_as_sf(points_df, coords = c("x", "y"), crs = 5070, remove = FALSE)
+        } else {
+            st_sf(points_df, geometry = st_sfc(crs = 5070))
+        }
+        return(list(quarters = quarters_out, grid_points = points_out))
+    }
+
+    return(list(quarters = quarters_df, grid_points = points_df))
+}
+
+# Screen stencil points and PLSS quarters for stable cropland via USDA CDL (2017-2021)
+# - quarters: sf data.frame of PLSS quarters
+# - grid_points: sf data.frame of stencil points with column `qtr_idx` referencing row of `quarters`
+# - cache_dir: directory for atomic per-county Parquet caching (`NULL` disables caching)
+# - force_refresh: TRUE re-queries CDL even if cached Parquets already exist
+# - drop_noncrop_points: FALSE (default) keeps all stencil points belonging to retained quarters
+#   so downstream soil/DEM/satellite wet-spot contrasts preserve full within-field geometry;
+#   TRUE additionally drops individual non-cropland stencil points inside retained quarters.
+# - verbose: TRUE prints progress updates, timing, and filtering summary statistics.
+# Returns list(
+#   quarters    = <filtered sf>,
+#   grid_points = <filtered sf with re-indexed qtr_idx>,
+#   stats       = <named list of counts, percentages, cache hits, crop breakdown, and elapsed seconds>
+# )
+filter_stable_cropland <- function(
+    quarters,
+    grid_points,
+    years = 2017:2021,
+    min_cult_frac = 0.75,
+    min_stable_share = 0.50,
+    overview_level = 1L,
+    drop_noncrop_points = FALSE,
+    cache_dir = "data/cdl/counties",
+    force_refresh = FALSE,
+    verbose = TRUE
+) {
+    t_start <- proc.time()[["elapsed"]]
+    n_q_in <- nrow(quarters)
+    n_pts_in <- nrow(grid_points)
+
+    if (n_q_in == 0L || n_pts_in == 0L) {
+        quarters$stable_share <- numeric(0)
+        quarters$cdl_latest <- integer(0)
+        quarters$crop_2024 <- character(0)
+        elapsed_sec <- proc.time()[["elapsed"]] - t_start
+        stats <- list(
+            quarters_in       = n_q_in,
+            quarters_kept     = 0L,
+            quarters_removed  = n_q_in,
+            quarters_kept_pct = 0.0,
+            points_in         = n_pts_in,
+            points_kept       = 0L,
+            points_removed    = n_pts_in,
+            points_kept_pct   = 0.0,
+            stable_points     = 0L,
+            counties_cached   = 0L,
+            counties_queried  = 0L,
+            crop_counts       = integer(0),
+            sample_sec        = 0.0,
+            elapsed_sec       = round(elapsed_sec, 2)
+        )
+        if (isTRUE(verbose)) {
+            message(sprintf("[CDL] Empty input (%d quarters, %d points); skipped (%.2fs)", n_q_in, n_pts_in, elapsed_sec))
+        }
+        return(list(quarters = quarters[0, ], grid_points = grid_points[0, ], stats = stats))
+    }
+
+    use_county_cache <- !is.null(cache_dir) && ("GEOID" %in% names(quarters))
+    if (use_county_cache) {
+        dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+    }
+
+    if (isTRUE(verbose)) {
+        message(sprintf(
+            "[CDL] Starting stable-cropland screen on %s quarters (%s stencil points)%s...",
+            format(n_q_in, big.mark = ","),
+            format(n_pts_in, big.mark = ","),
+            if (use_county_cache) sprintf(" [cache: %s]", cache_dir) else " [cache: off]"
+        ))
+    }
+
+    crs_pts <- if (inherits(grid_points, "sf")) st_crs(grid_points) else st_crs(5070)
+    total_sample_sec <- 0.0
+    total_stable_pts <- 0L
+    n_counties_cached <- 0L
+    n_counties_queried <- 0L
+
+    if (use_county_cache) {
+        geoids <- unique(as.character(quarters$GEOID))
+        n_geoids <- length(geoids)
+        q_rows_by_g <- split(seq_len(n_q_in), as.character(quarters$GEOID))
+        pt_rows_by_g <- split(seq_len(n_pts_in), as.character(quarters$GEOID[grid_points$qtr_idx]))
+
+        q_out_list <- vector("list", n_geoids)
+        p_out_list <- vector("list", n_geoids)
+        q_offset <- 0L
+
+        for (k in seq_len(n_geoids)) {
+            g <- geoids[k]
+            q_rows <- q_rows_by_g[[g]]
+            pt_rows <- pt_rows_by_g[[g]]
+            q_sub <- quarters[q_rows, ]
+            paths <- cdl_cache_paths(cache_dir, g)
+            is_cached <- !isTRUE(force_refresh) && file.exists(paths$quarters) && file.exists(paths$points)
+
+            if (is_cached) {
+                q_df <- as.data.frame(read_parquet(paths$quarters))
+                p_df <- as.data.frame(read_parquet(paths$points))
+                n_counties_cached <- n_counties_cached + 1L
+
+                # Re-attach input sf polygons via unit_key
+                if (nrow(q_df) > 0L) {
+                    sub_keys <- make_unit_key(q_sub)
+                    matched <- match(q_df$unit_key, sub_keys)
+                    if (any(is.na(matched))) {
+                        stop(sprintf(
+                            "Cached CDL unit_key mismatch for GEOID '%s'; re-run with force_refresh = TRUE.",
+                            g
+                        ))
+                    }
+                    q_sf <- q_sub[matched, ]
+                    q_sf$stable_share <- q_df$stable_share
+                    q_sf$cdl_latest <- as.integer(q_df$cdl_latest)
+                    q_sf$crop_2024 <- as.character(q_df$crop_2024)
+                } else {
+                    q_sf <- q_sub[0, ]
+                    q_sf$stable_share <- numeric(0)
+                    q_sf$cdl_latest <- integer(0)
+                    q_sf$crop_2024 <- character(0)
+                }
+
+                if (isTRUE(verbose) && (n_geoids <= 15L || k == 1L || k == n_geoids || k %% 50L == 0L)) {
+                    message(sprintf(
+                        "[CDL %d/%d] GEOID %s: loaded from cache (%s -> %s quarters)",
+                        k, n_geoids, g,
+                        format(length(q_rows), big.mark = ","),
+                        format(nrow(q_sf), big.mark = ",")
+                    ))
+                }
+            } else {
+                t_c <- proc.time()[["elapsed"]]
+                if (is.null(pt_rows) || length(pt_rows) == 0L) {
+                    p_sub <- grid_points[0, ]
+                } else {
+                    p_sub <- grid_points[pt_rows, ]
+                    p_sub$qtr_idx <- match(p_sub$qtr_idx, q_rows)
+                }
+
+                if (nrow(p_sub) == 0L) {
+                    q_df <- if (inherits(q_sub, "sf")) st_drop_geometry(q_sub[0, ]) else as.data.frame(q_sub[0, ])
+                    q_df$unit_key <- character(0)
+                    q_df$cx <- numeric(0)
+                    q_df$cy <- numeric(0)
+                    q_df$stable_share <- numeric(0)
+                    q_df$cdl_latest <- integer(0)
+                    q_df$crop_2024 <- character(0)
+
+                    p_df <- if (inherits(p_sub, "sf")) st_drop_geometry(p_sub) else as.data.frame(p_sub)
+                    p_df$cult_yrs <- integer(0)
+                    p_df$is_stable_crop <- logical(0)
+                    p_df$latest_cdl <- integer(0)
+                    if (!"GEOID" %in% names(p_df)) p_df$GEOID <- character(0)
+
+                    q_sf <- q_sub[0, ]
+                    q_sf$stable_share <- numeric(0)
+                    q_sf$cdl_latest <- integer(0)
+                    q_sf$crop_2024 <- character(0)
+                } else {
+                    res_c <- filter_stable_cropland_batch(
+                        quarters         = q_sub,
+                        grid_points      = p_sub,
+                        years            = years,
+                        min_cult_frac    = min_cult_frac,
+                        min_stable_share = min_stable_share,
+                        overview_level   = overview_level,
+                        verbose          = isTRUE(verbose) && (n_geoids == 1L)
+                    )
+                    q_df <- res_c$quarters_df
+                    p_df <- res_c$points_df
+                    total_sample_sec <- total_sample_sec + res_c$sample_sec
+                    total_stable_pts <- total_stable_pts + res_c$stable_points
+
+                    q_sf <- q_sub[res_c$keep_q, ]
+                    q_sf$stable_share <- q_df$stable_share
+                    q_sf$cdl_latest <- q_df$cdl_latest
+                    q_sf$crop_2024 <- q_df$crop_2024
+                }
+
+                # Save per-county Parquets atomically
+                write_parquet_atomic(p_df, paths$points)
+                write_parquet_atomic(q_df, paths$quarters)
+                n_counties_queried <- n_counties_queried + 1L
+
+                if (isTRUE(verbose)) {
+                    pct_kept <- if (length(q_rows) > 0L) 100 * nrow(q_sf) / length(q_rows) else 0
+                    message(sprintf(
+                        "[CDL %d/%d] GEOID %s: %s -> %s quarters (%.1f%% kept, %.1fs) [saved]",
+                        k, n_geoids, g,
+                        format(length(q_rows), big.mark = ","),
+                        format(nrow(q_sf), big.mark = ","),
+                        pct_kept,
+                        proc.time()[["elapsed"]] - t_c
+                    ))
+                }
+            }
+
+            if (nrow(p_df) > 0L) {
+                p_df$qtr_idx <- as.integer(p_df$qtr_idx) + q_offset
+                if (isTRUE(drop_noncrop_points)) {
+                    p_df <- p_df[p_df$is_stable_crop, , drop = FALSE]
+                }
+            }
+            q_offset <- q_offset + nrow(q_sf)
+            q_out_list[[k]] <- q_sf
+            p_out_list[[k]] <- p_df
+        }
+
+        quarters_out <- do.call(rbind, q_out_list)
+        points_df_all <- do.call(rbind, p_out_list)
+        rownames(points_df_all) <- NULL
+
+        grid_points_out <- if (inherits(grid_points, "sf")) {
+            if (nrow(points_df_all) > 0L) {
+                st_as_sf(points_df_all, coords = c("x", "y"), crs = crs_pts, remove = FALSE)
+            } else {
+                st_sf(points_df_all, geometry = st_sfc(crs = crs_pts))
+            }
+        } else {
+            points_df_all
+        }
+        if (total_stable_pts == 0L && nrow(points_df_all) > 0L) {
+            total_stable_pts <- sum(points_df_all$is_stable_crop, na.rm = TRUE)
+        }
+    } else {
+        # Uncached single-batch path (cache_dir = NULL or no GEOID column)
+        res_all <- filter_stable_cropland_batch(
+            quarters         = quarters,
+            grid_points      = grid_points,
+            years            = years,
+            min_cult_frac    = min_cult_frac,
+            min_stable_share = min_stable_share,
+            overview_level   = overview_level,
+            verbose          = verbose
+        )
+        total_sample_sec <- res_all$sample_sec
+        total_stable_pts <- res_all$stable_points
+        n_counties_queried <- if ("GEOID" %in% names(quarters)) length(unique(quarters$GEOID)) else 1L
+
+        quarters_out <- quarters[res_all$keep_q, ]
+        quarters_out$stable_share <- res_all$quarters_df$stable_share
+        quarters_out$cdl_latest <- res_all$quarters_df$cdl_latest
+        quarters_out$crop_2024 <- res_all$quarters_df$crop_2024
+
+        p_df <- res_all$points_df
+        if (isTRUE(drop_noncrop_points) && nrow(p_df) > 0L) {
+            p_df <- p_df[p_df$is_stable_crop, , drop = FALSE]
+        }
+        grid_points_out <- if (inherits(grid_points, "sf")) {
+            if (nrow(p_df) > 0L) {
+                st_as_sf(p_df, coords = c("x", "y"), crs = crs_pts, remove = FALSE)
+            } else {
+                st_sf(p_df, geometry = st_sfc(crs = crs_pts))
+            }
+        } else {
+            p_df
+        }
+    }
 
     elapsed_sec <- proc.time()[["elapsed"]] - t_start
     n_q_kept <- nrow(quarters_out)
     n_q_removed <- n_q_in - n_q_kept
     n_pts_kept <- nrow(grid_points_out)
     n_pts_removed <- n_pts_in - n_pts_kept
-    crop_counts <- if (n_q_kept > 0L) as.integer(table(quarters_out$crop_2024)) else integer(0)
-    if (n_q_kept > 0L) names(crop_counts) <- names(table(quarters_out$crop_2024))
+    crop_tab <- if (n_q_kept > 0L) table(quarters_out$crop_2024) else NULL
+    crop_counts <- if (!is.null(crop_tab)) setNames(as.integer(crop_tab), names(crop_tab)) else integer(0)
 
     stats <- list(
         quarters_in       = n_q_in,
@@ -451,9 +783,11 @@ filter_stable_cropland <- function(
         points_kept       = n_pts_kept,
         points_removed    = n_pts_removed,
         points_kept_pct   = round(100 * n_pts_kept / n_pts_in, 2),
-        stable_points     = sum(pt_stable),
+        stable_points     = total_stable_pts,
+        counties_cached   = n_counties_cached,
+        counties_queried  = n_counties_queried,
         crop_counts       = crop_counts,
-        sample_sec        = round(sample_sec, 2),
+        sample_sec        = round(total_sample_sec, 2),
         elapsed_sec       = round(elapsed_sec, 2)
     )
 
@@ -464,8 +798,9 @@ filter_stable_cropland <- function(
             "none"
         }
         message(sprintf(
-            "[CDL] Summary (%.2fs total; %.2fs COG sampling):\n  Quarters: %s -> %s kept | %s removed (%.1f%% kept, %.1f%% removed)\n  Points:   %s -> %s kept | %s removed (%.1f%% kept, %.1f%% removed)\n  Crops:    %s",
+            "[CDL] Summary (%.2fs total; %.2fs COG sampling; %d cached, %d queried):\n  Quarters: %s -> %s kept | %s removed (%.1f%% kept, %.1f%% removed)\n  Points:   %s -> %s kept | %s removed (%.1f%% kept, %.1f%% removed)\n  Crops:    %s",
             stats$elapsed_sec, stats$sample_sec,
+            stats$counties_cached, stats$counties_queried,
             format(n_q_in, big.mark = ","), format(n_q_kept, big.mark = ","),
             format(n_q_removed, big.mark = ","),
             stats$quarters_kept_pct, 100 - stats$quarters_kept_pct,
