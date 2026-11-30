@@ -1,22 +1,34 @@
 library(sf)
-
+library(tigris)
+# Define states to cover
+states_covered <- c("ND", "SD", "MN", "IA", "MT")
 # Check if counties are already transformed into Albers Equal Area (EPSG:5070) projection
-if (!file.exists("data/counties5070.geojson")) {
+if (!file.exists("data/counties_5070.geojson")) {
+    county_raw <- counties(state = states_covered, cb = TRUE) # cb = TRUE => boundaries are faster but less detailed
     # Read counties geoJSON and convert EPSG:4326 to EPSG:5070
-    county_raw <- st_read("data/counties.geojson") |> st_transform(crs = 5070)
-    # Write transformed counties to counties5070.geojson
-    st_write(county_raw, "data/counties5070.geojson")
+    county_5070 <- county_raw |> st_transform(crs = 5070)
+    # Write transformed counties to counties_5070.geojson
+    dir.create("data", showWarnings = FALSE)
+    st_write(county_5070, "data/counties_5070.geojson")
 }
 
-# Check if counties bounding boxes and cells are defined
-if (!file.exists("data/county_grids.geojson")) {
-    # Read counties in ESPG:5070
-    county_5070 <- st_read("data/counties5070.geojson")
-    # Create bounding boxes for each county with origin in the SW corner
-    county_bbox <- st_bbox(county_5070)
-    # Create a grid of 800 m x 800 m cell centerpoints starting at the origin w/ snapped offset
-    county_snap_offset <- floor(c(county_bbox$xmin, county_bbox$ymin) / 800) * 800
-    county_grid <- st_make_grid(county_5070, cellsize = 800, offset = county_snap_offset, what = "centers") |> st_as_sf()
-    # Filter out grid point that are outside county lines
-    county_center <- st_join(county_grid, county_5070, join = st_within, left = FALSE)
+# Check if quarters .gpkg exists, download quarters and write to .gpkg if not
+if (!file.exists("data/plss/plss_quarters_5070.gpkg")) {
+    # Read counties in EPSG:5070 from geoJSON
+    counties_5070 <- st_read("data/counties_5070.geojson")
+    # Source PLSS functions
+    source("src/plss.R")
+    # Create directory for county files
+    dir.create("data/plss", recursive = TRUE, showWarnings = FALSE)
+    # Download PLSS aliquots from ArcGIS REST API and format as quarters
+    for(i in seq_len(nrow(counties_5070))) {
+        county <- counties_5070[i, ]
+        plss_quarters <- download_plss_quarters(county)
+        # Add GEOID to quarters
+        plss_quarters$GEOID <- county$GEOID
+        # Consistent geometry typing
+        plss_quarters <- st_cast(plss_quarters, "MULTIPOLYGON")
+        # Write or append transformed quarters to combined .gpkg file
+        st_write(plss_quarters, "data/plss/plss_quarters_5070.gpkg", append = (i > 1), layer = "plss_quarters",quiet = TRUE)
+    }
 }
