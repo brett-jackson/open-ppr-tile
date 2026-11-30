@@ -1,6 +1,8 @@
 library(sf)
 library(arcgislayers)
 library(dplyr)
+library(httr2)
+library(jsonlite)
 
 # PLSS aliquots endpoint
 plss_url <- "https://gis.blm.gov/natlplss/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer/3"
@@ -10,13 +12,44 @@ plss_session <- arc_open(plss_url)
 
 # Function to download PLSS aliquots from ArcGIS REST API and format as quarters
 download_plss_quarters <- function(county) {
-    # Read aliquot gpkg in EPSG:5070
-    plss_aliquots <- plss_session |>
+    # Create bounding box for county
+    county_bbox <- st_bbox(county)
+    # Format bbox as JSON for ArcGIS REST API
+    bbox_json <- toJSON(list(
+        xmin = county_bbox[["xmin"]],
+        ymin = county_bbox[["ymin"]],
+        xmax = county_bbox[["xmax"]],
+        ymax = county_bbox[["ymax"]],
+        spatialReference = list(wkid = 5070)
+    ), auto_unbox = TRUE)  
+    # Request object IDs for bounding box
+    object_id_resp <- request(paste0(plss_url, "/query")) |>
+    req_body_form(
+        where = "1=1",
+        geometry = bbox_json,
+        geometryType = "esriGeometryEnvelope",
+        inSR = "5070",
+        spatialRel = "esriSpatialRelIntersects",
+        returnIdsOnly = "true",
+        f = "json"
+    ) |>
+    req_retry(max_tries = 4) |>
+    req_perform() |>
+    resp_body_json()
+    # Get object ID vector from response
+    object_ids <- unlist(object_id_resp$objectIds)
+    if(length(object_ids) == 0) return(NULL)
+    # Chunk object IDs into groups of 500 for ArcGIS REST API
+    object_id_chunks <- split(object_ids, ceiling(seq_along(object_ids) / 500))
+    # arc_select() to get aliquots for each chunk of object IDs
+    plss_aliquots <- lapply(object_id_chunks, function(ids) {
     arc_select(
-        filter_geom = st_geometry(county),
-        crs = 5070,
+        plss_session,
+        where  = paste0("OBJECTID IN (", paste(ids, collapse = ","), ")"),
+        crs    = 5070,
         fields = c("PLSSID", "FRSTDIVID", "SECDIVTYP", "SECDIVNO", "QSEC")
-    )
+        )
+    }) |> bind_rows()
     # Return early if no aliquots found for county
     if(nrow(plss_aliquots) == 0) {
         return(plss_aliquots)

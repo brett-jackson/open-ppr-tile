@@ -24,7 +24,7 @@ if (!file.exists("data/plss/plss_quarters_5070.gpkg")) {
     for(i in seq_len(nrow(counties_5070))) {
         county <- counties_5070[i, ]
         plss_quarters <- download_plss_quarters(county)
-        if (nrow(plss_quarters) == 0) next
+        if (is.null(plss_quarters) || nrow(plss_quarters) == 0) next
         # Add GEOID to quarters
         plss_quarters$GEOID <- county$GEOID
         # Consistent geometry typing
