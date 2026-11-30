@@ -2,12 +2,16 @@ library(sf)
 library(arcgislayers)
 library(dplyr)
 
+# PLSS aliquots endpoint
+plss_url <- "https://gis.blm.gov/natlplss/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer/3"
+
+# Cache metadata request to prevent repeated requests
+plss_session <- arc_open(plss_url)
+
 # Function to download PLSS aliquots from ArcGIS REST API and format as quarters
 download_plss_quarters <- function(county) {
-    # PLSS aliquots endpoint
-    plss_url <- "https://gis.blm.gov/natlplss/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer/3"
     # Read aliquot gpkg in EPSG:5070
-    plss_aliquots <- arc_open(plss_url) |>
+    plss_aliquots <- plss_session |>
     arc_select(
         filter_geom = st_geometry(county),
         crs = 5070,

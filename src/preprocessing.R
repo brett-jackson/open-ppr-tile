@@ -24,11 +24,14 @@ if (!file.exists("data/plss/plss_quarters_5070.gpkg")) {
     for(i in seq_len(nrow(counties_5070))) {
         county <- counties_5070[i, ]
         plss_quarters <- download_plss_quarters(county)
+        if (nrow(plss_quarters) == 0) next
         # Add GEOID to quarters
         plss_quarters$GEOID <- county$GEOID
         # Consistent geometry typing
         plss_quarters <- st_cast(plss_quarters, "MULTIPOLYGON")
         # Write or append transformed quarters to combined .gpkg file
         st_write(plss_quarters, "data/plss/plss_quarters_5070.gpkg", append = (i > 1), layer = "plss_quarters",quiet = TRUE)
+        # Print update
+        print(paste(county$NAME, "downloaded and written to plss_quarters_5070.gpkg"))
     }
 }
