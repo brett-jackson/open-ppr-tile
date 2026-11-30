@@ -39,15 +39,16 @@ download_plss_quarters <- function(county) {
     # Get object ID vector from response
     object_ids <- unlist(object_id_resp$objectIds)
     if(length(object_ids) == 0) return(NULL)
-    # Chunk object IDs into groups of 500 for ArcGIS REST API
-    object_id_chunks <- split(object_ids, ceiling(seq_along(object_ids) / 500))
+    # Chunk object IDs into groups of 1500 for ArcGIS REST API
+    object_id_chunks <- split(object_ids, ceiling(seq_along(object_ids) / 1500))
     # arc_select() to get aliquots for each chunk of object IDs
     plss_aliquots <- lapply(object_id_chunks, function(ids) {
     arc_select(
         plss_session,
         where  = paste0("OBJECTID IN (", paste(ids, collapse = ","), ")"),
         crs    = 5070,
-        fields = c("PLSSID", "FRSTDIVID", "SECDIVTYP", "SECDIVNO", "QSEC")
+        fields = c("PLSSID", "FRSTDIVID", "SECDIVTYP", "SECDIVNO", "QSEC"),
+        geometryPrecision = 1
         )
     }) |> bind_rows()
     # Return early if no aliquots found for county
