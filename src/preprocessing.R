@@ -38,6 +38,8 @@ if (nrow(missing_counties) > 0) {
         # Consistent geometry typing
         plss_quarters <- st_cast(plss_quarters, "MULTIPOLYGON")
         # Write or append transformed quarters to combined .gpkg file
-        st_write(plss_quarters, plss_gpkg_path, append = file.exists(plss_gpkg_path), layer = "plss_quarters", quiet = TRUE)        # Print update
-        print(paste0("[", length(finished_geoids) + i, "/", nrow(counties_5070), "] ", county$NAME))    }
+        st_write(plss_quarters, plss_gpkg_path, append = file.exists(plss_gpkg_path), layer = "plss_quarters", quiet = TRUE)
+        # Print update
+        print(paste0("[", length(finished_geoids) + i, "/", nrow(counties_5070), "] ", county$NAME))
+    }
 }
