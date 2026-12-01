@@ -496,7 +496,7 @@ lookup_sda_mukeys <- function(
                 ))
             }
         }
-        new_df <- do.call(rbind, new_rows_list)
+        new_df <- as.data.frame(dplyr::bind_rows(new_rows_list))
         cache_df <- rbind(cache_df, new_df)
         cache_df <- cache_df[!duplicated(cache_df$mukey), , drop = FALSE]
         rownames(cache_df) <- NULL
@@ -685,8 +685,8 @@ load_soils_cache <- function(
         p_list[[k]] <- p_df
     }
 
-    quarters_df <- do.call(rbind, q_list)
-    points_df <- do.call(rbind, p_list)
+    quarters_df <- as.data.frame(dplyr::bind_rows(q_list))
+    points_df <- as.data.frame(dplyr::bind_rows(p_list))
     rownames(quarters_df) <- NULL
     rownames(points_df) <- NULL
 

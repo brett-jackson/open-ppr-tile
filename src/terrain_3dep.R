@@ -568,8 +568,8 @@ load_terrain_cache <- function(
         p_list[[k]] <- p_df
     }
 
-    quarters_df <- do.call(rbind, q_list)
-    points_df <- do.call(rbind, p_list)
+    quarters_df <- as.data.frame(dplyr::bind_rows(q_list))
+    points_df <- as.data.frame(dplyr::bind_rows(p_list))
     rownames(quarters_df) <- NULL
     rownames(points_df) <- NULL
 

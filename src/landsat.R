@@ -672,7 +672,7 @@ load_landsat_cache <- function(
         }
     }
     if (length(dfs) == 0L) return(data.frame())
-    out <- do.call(rbind, dfs)
+    out <- as.data.frame(dplyr::bind_rows(dfs))
     rownames(out) <- NULL
     return(out)
 }
@@ -838,7 +838,7 @@ extract_landsat_features <- function(
         }
     }
 
-    features_df <- if (length(all_dfs) > 0L) do.call(rbind, all_dfs) else data.frame()
+    features_df <- if (length(all_dfs) > 0L) as.data.frame(dplyr::bind_rows(all_dfs)) else data.frame()
     rownames(features_df) <- NULL
     elapsed_sec <- proc.time()[["elapsed"]] - t_start
 

@@ -486,8 +486,8 @@ load_cdl_cache <- function(
         p_list[[k]] <- p_df
     }
 
-    quarters_df <- do.call(rbind, q_list)
-    points_df <- do.call(rbind, p_list)
+    quarters_df <- as.data.frame(dplyr::bind_rows(q_list))
+    points_df <- as.data.frame(dplyr::bind_rows(p_list))
     rownames(quarters_df) <- NULL
     rownames(points_df) <- NULL
 
@@ -715,8 +715,8 @@ filter_stable_cropland <- function(
             p_out_list[[k]] <- p_df
         }
 
-        quarters_out <- do.call(rbind, q_out_list)
-        points_df_all <- do.call(rbind, p_out_list)
+        quarters_out <- dplyr::bind_rows(q_out_list)
+        points_df_all <- as.data.frame(dplyr::bind_rows(p_out_list))
         rownames(points_df_all) <- NULL
 
         grid_points_out <- if (inherits(grid_points, "sf")) {
