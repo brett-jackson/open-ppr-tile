@@ -10,6 +10,8 @@ data/cdl
 data/soils
 data/daymet
 data/terrain
+data/sentinel
+data/landsat
 renv/library/
 renv/local/
 renv/cellar/
