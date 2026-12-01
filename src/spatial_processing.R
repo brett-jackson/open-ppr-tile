@@ -1,12 +1,12 @@
 # Ensure spatial data is complete
 source("src/preprocessing.R")
-
+print("Preprocessing complete.")
 # Read PLSS quarters from .gpkg
 quarters <- st_read("data/plss/plss_quarters_5070.gpkg", quiet = TRUE)
-
+print("Quarters read from .gpkg.")
 # Calculate centerpoints of PLSS quarters
 qtr_centers <- st_point_on_surface(st_geometry(quarters))
-
+print("Centerpoints calculated.")
 # Create 9-point sampling grid with 200m spacing around each centerpoint
 center_coords <- st_coordinates(qtr_centers)
 center_count <- nrow(center_coords)
@@ -18,15 +18,15 @@ sample_df <- data.frame(
     y       = rep(center_coords[,"Y"], each = nrow(grid_offsets)) + rep(grid_offsets$dy, times = center_count)
 )
 grid_points <- st_as_sf(sample_df, coords = c("x", "y"), crs = st_crs(quarters), remove = FALSE)
-
+print("Grid points created.")
 # Remove samples outside of quarter
 hits <- st_within(grid_points, quarters)
 inside <- mapply(`%in%`, grid_points$qtr_idx, hits)
 grid_points <- grid_points[inside, ]
-
+print("Grid points filtered by geometry")
 # Filter out non-cropland quarters and points
 source("src/usda_cdl.R")
 cdl_filtered <- filter_stable_cropland(quarters, grid_points)
 quarters     <- cdl_filtered$quarters
 grid_points  <- cdl_filtered$grid_points
-
+print("Cropland filtering complete.")
