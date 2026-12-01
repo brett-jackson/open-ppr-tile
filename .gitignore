@@ -6,6 +6,8 @@
 .Rproj.user/
 .vscode/settings.json
 data/plss/
+data/cdl
+data/soils
 renv/library/
 renv/local/
 renv/cellar/
@@ -13,4 +15,3 @@ renv/lock/
 renv/python/
 renv/sandbox/
 renv/staging/
-data/cdl
