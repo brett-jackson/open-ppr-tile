@@ -27,73 +27,25 @@
 #        `<GEOID>_soils_points.parquet`) skip all STAC, COG, and SDA calls on
 #        subsequent runs.
 
-library(sf)
-library(rstac)
-library(terra)
-library(httr2)
-library(arrow)
+if (!exists("PPR_UTILS_LOADED", mode = "logical")) {
+    .ofile <- NULL
+    for (.fr in rev(sys.frames())) {
+        if (!is.null(.fr$ofile)) { .ofile <- .fr$ofile; break }
+    }
+    .utils_candidates <- c(if (!is.null(.ofile)) file.path(dirname(.ofile), "utils.R"), "src/utils.R", "utils.R")
+    .utils_hit <- .utils_candidates[nzchar(.utils_candidates) & file.exists(.utils_candidates)][1]
+    if (is.na(.utils_hit)) stop("Could not locate 'src/utils.R'; run from repository root or source 'src/utils.R' first.")
+    source(.utils_hit)
+    rm(.ofile, .fr, .utils_candidates, .utils_hit)
+}
 
-GNATSGO_STAC_URL <- "https://planetarycomputer.microsoft.com/api/stac/v1"
+library(rstac)
+library(httr2)
+
 GNATSGO_COLLECTION <- "gnatsgo-rasters"
 GNATSGO_NODATA <- 2147483647L
 NRCS_SDA_URL <- "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest"
 SDA_BATCH_SIZE <- 400L
-
-# Configure GDAL HTTP/COG settings for reliable remote reads via /vsicurl/
-configure_gnatsgo_gdal_http <- function() {
-    Sys.setenv(
-        GDAL_DISABLE_READDIR_ON_OPEN       = "EMPTY_DIR",
-        CPL_VSIL_CURL_ALLOWED_EXTENSIONS   = ".tif,.tiff",
-        GDAL_HTTP_MULTIRANGE               = "YES",
-        GDAL_HTTP_MERGE_CONSECUTIVE_RANGES = "YES",
-        GDAL_HTTP_MAX_RETRY                = "4",
-        GDAL_HTTP_RETRY_DELAY              = "5",
-        GDAL_HTTP_CONNECTTIMEOUT           = "30",
-        GDAL_HTTP_TIMEOUT                  = "120",
-        GDAL_HTTP_LOW_SPEED_TIME           = "60",
-        GDAL_HTTP_LOW_SPEED_LIMIT          = "1000",
-        VSI_CACHE                          = "TRUE",
-        VSI_CACHE_SIZE                     = "64000000"
-    )
-}
-configure_gnatsgo_gdal_http()
-
-# Generic retry helper with linear backoff
-soils_with_retries <- function(fn, attempts = 3L, base_delay = 2.0) {
-    for (attempt in seq_len(attempts)) {
-        res <- tryCatch(
-            list(ok = TRUE, value = fn(attempt)),
-            error = function(e) list(ok = FALSE, err = e)
-        )
-        if (res$ok) return(res$value)
-        if (attempt == attempts) stop(res$err)
-        Sys.sleep(base_delay * attempt)
-    }
-}
-
-# Build deterministic per-quarter key matching usda_cdl.R
-make_soil_unit_key <- function(quarters) {
-    if ("unit_key" %in% names(quarters)) return(as.character(quarters$unit_key))
-    key_cols <- c("GEOID", "PLSSID", "FRSTDIVID", "quarter_code")
-    if (all(key_cols %in% names(quarters))) {
-        return(paste(
-            quarters$GEOID, quarters$PLSSID, quarters$FRSTDIVID, quarters$quarter_code,
-            sep = "|"
-        ))
-    }
-    as.character(seq_len(nrow(quarters)))
-}
-
-# Atomic Parquet write (write temporary file, then rename)
-write_soils_parquet_atomic <- function(df, path) {
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    tmp <- paste0(path, ".tmp")
-    on.exit(if (file.exists(tmp)) unlink(tmp), add = TRUE)
-    write_parquet(df, tmp)
-    ok <- file.rename(tmp, path)
-    if (!ok) stop(sprintf("Failed to rename temporary Parquet '%s' -> '%s'", tmp, path))
-    invisible(path)
-}
 
 # Cache file paths for a single county GEOID
 soils_cache_paths <- function(cache_dir, geoid) {
@@ -138,8 +90,8 @@ query_gnatsgo_items <- function(geom, verbose = TRUE) {
         message("[Soils] Querying Planetary Computer STAC for gNATSGO mukey tiles...")
     }
 
-    col <- soils_with_retries(function(attempt) {
-        stac(GNATSGO_STAC_URL) |>
+    col <- with_retries(function(attempt) {
+        stac(PC_STAC_URL) |>
             stac_search(
                 collections = GNATSGO_COLLECTION,
                 bbox        = bbox_vec,
@@ -149,7 +101,6 @@ query_gnatsgo_items <- function(geom, verbose = TRUE) {
             items_fetch()
     }, attempts = 3L, base_delay = 3.0)
 
-    # Retain only items containing a GeoTIFF asset with "mukey" in its key
     feats <- Filter(function(f) {
         mukey_keys <- grep("mukey", names(f$assets), ignore.case = TRUE, value = TRUE)
         if (length(mukey_keys) == 0L) return(FALSE)
@@ -176,22 +127,13 @@ sample_gnatsgo_mukeys <- function(grid_points, overview_level = 2L, verbose = TR
     vals <- rep(NA_integer_, n_pts)
     if (n_pts == 0L) return(vals)
 
-    if (all(c("x", "y") %in% names(grid_points)) &&
-        (!inherits(grid_points, "sf") || identical(st_crs(grid_points)$epsg, 5070L))) {
-        pts_5070 <- cbind(as.numeric(grid_points$x), as.numeric(grid_points$y))
-    } else {
-        pts_5070 <- st_coordinates(st_transform(grid_points, 5070))
-    }
-
+    pts_5070 <- extract_pts_5070(grid_points)
     geom_for_bbox <- if (inherits(grid_points, "sf")) {
         grid_points
     } else {
-        st_as_sf(
-            data.frame(x = range(pts_5070[, 1]), y = range(pts_5070[, 2])),
-            coords = c("x", "y"),
-            crs = 5070
-        )
+        bbox_sf_5070_from_pts(pts_5070)
     }
+    if (is.null(geom_for_bbox)) return(vals)
 
     item_col <- query_gnatsgo_items(geom_for_bbox, verbose = verbose)
     n_tiles <- length(item_col$features)
@@ -201,7 +143,7 @@ sample_gnatsgo_mukeys <- function(grid_points, overview_level = 2L, verbose = TR
     }
 
     t_cog <- proc.time()[["elapsed"]]
-    signed <- soils_with_retries(
+    signed <- with_retries(
         function(attempt) items_sign(item_col, sign_fn = sign_planetary_computer()),
         attempts = 3L,
         base_delay = 2.0
@@ -218,7 +160,7 @@ sample_gnatsgo_mukeys <- function(grid_points, overview_level = 2L, verbose = TR
         if (length(unassigned) == 0L) break
 
         if ((proc.time()[["elapsed"]] - signed_at) > 420) {
-            signed <- soils_with_retries(
+            signed <- with_retries(
                 function(attempt) items_sign(item_col, sign_fn = sign_planetary_computer()),
                 attempts = 3L,
                 base_delay = 2.0
@@ -226,7 +168,7 @@ sample_gnatsgo_mukeys <- function(grid_points, overview_level = 2L, verbose = TR
             signed_at <- proc.time()[["elapsed"]]
         }
 
-        tile_res <- soils_with_retries(function(attempt) {
+        tile_res <- with_retries(function(attempt) {
             if (attempt > 1L) {
                 signed <<- items_sign(item_col, sign_fn = sign_planetary_computer())
                 signed_at <<- proc.time()[["elapsed"]]
@@ -236,7 +178,6 @@ sample_gnatsgo_mukeys <- function(grid_points, overview_level = 2L, verbose = TR
             href <- feat$assets[[ak]]$href
             r <- rast(href, opts = open_opts, vsi = TRUE)
 
-            # Transform points into raster's native CRS (cached per WKT)
             r_crs_desc <- crs(r, describe = TRUE)
             is_5070 <- !is.na(r_crs_desc$code) && identical(as.character(r_crs_desc$code), "5070")
             if (is_5070) {
@@ -245,7 +186,7 @@ sample_gnatsgo_mukeys <- function(grid_points, overview_level = 2L, verbose = TR
                 key <- crs(r)
                 if (is.null(pts_crs_cache[[key]])) {
                     pts_sf <- st_as_sf(
-                        data.frame(x = pts_5070[, 1], y = pts_5070[, 2]),
+                        data.frame(x = pts_5070[, 1L], y = pts_5070[, 2L]),
                         coords = c("x", "y"),
                         crs = 5070
                     )
@@ -256,17 +197,17 @@ sample_gnatsgo_mukeys <- function(grid_points, overview_level = 2L, verbose = TR
 
             e <- ext(r)
             in_tile <- unassigned[
-                pts_mat[unassigned, 1] >= e$xmin & pts_mat[unassigned, 1] <= e$xmax &
-                pts_mat[unassigned, 2] >= e$ymin & pts_mat[unassigned, 2] <= e$ymax
+                pts_mat[unassigned, 1L] >= e$xmin & pts_mat[unassigned, 1L] <= e$xmax &
+                pts_mat[unassigned, 2L] >= e$ymin & pts_mat[unassigned, 2L] <= e$ymax
             ]
             if (length(in_tile) == 0L) return(NULL)
 
             pad <- max(res(r))
             win_ext <- ext(
-                max(e$xmin, min(pts_mat[in_tile, 1]) - pad),
-                min(e$xmax, max(pts_mat[in_tile, 1]) + pad),
-                max(e$ymin, min(pts_mat[in_tile, 2]) - pad),
-                min(e$ymax, max(pts_mat[in_tile, 2]) + pad)
+                max(e$xmin, min(pts_mat[in_tile, 1L]) - pad),
+                min(e$xmax, max(pts_mat[in_tile, 1L]) + pad),
+                max(e$ymin, min(pts_mat[in_tile, 2L]) - pad),
+                min(e$ymax, max(pts_mat[in_tile, 2L]) + pad)
             )
             r_win <- crop(r, win_ext)
 
@@ -302,7 +243,7 @@ sample_gnatsgo_mukeys <- function(grid_points, overview_level = 2L, verbose = TR
 
 # Execute a single read-only SQL query against USDA NRCS Soil Data Access (SDA)
 sda_post_sql <- function(sql) {
-    soils_with_retries(function(attempt) {
+    with_retries(function(attempt) {
         resp <- request(NRCS_SDA_URL) |>
             req_body_json(list(query = sql, format = "JSON")) |>
             req_timeout(90) |>
@@ -371,8 +312,6 @@ fetch_sda_batch <- function(mukey_batch) {
         }, numeric(1))
         c_pm <- vapply(rows2, function(r) sda_chr(r[[4]]), character(1))
 
-        # Order: highest comppct_r, ties broken by lexicographically smallest cokey,
-        # preferring non-NA pmgroupname when a component has multiple copmgrp rows
         ord <- order(c_mk, -c_pct, c_ck, is.na(c_pm))
         c_mk <- c_mk[ord]
         c_ck <- c_ck[ord]
@@ -391,7 +330,7 @@ fetch_sda_batch <- function(mukey_batch) {
 
     # Query 3: 0-30 cm thickness-weighted surface texture & saturated conductivity
     q3 <- sprintf(
-        "SELECT c.mukey, c.cokey, c.comppct_r, h.hzdept_r, h.hzdepb_r, h.claytotal_r, h.sandtotal_r, h.ksat_r FROM component c JOIN chorizon h ON c.cokey = h.cokey WHERE c.mukey IN (%s) AND h.hzdept_r < 30 AND h.hzdepb_r > 0",
+        "SELECT c.mukey, c.cokey, h.hzdept_r, h.hzdepb_r, h.claytotal_r, h.sandtotal_r, h.ksat_r FROM component c JOIN chorizon h ON c.cokey = h.cokey WHERE c.mukey IN (%s) AND h.hzdept_r < 30 AND h.hzdepb_r > 0",
         in_clause
     )
     rows3 <- sda_post_sql(q3)
@@ -404,11 +343,11 @@ fetch_sda_batch <- function(mukey_batch) {
             mk_str <- sda_chr(row[[1]])
             ck_str <- sda_chr(row[[2]])
             if (is.na(mk_str) || is.na(ck_str)) next
-            expected_ck <- dom_cokey[[mk_str]]
-            if (is.null(expected_ck) || is.na(expected_ck) || !identical(ck_str, expected_ck)) next
+            expected_ck <- unname(dom_cokey[mk_str])
+            if (is.na(expected_ck) || !identical(ck_str, expected_ck)) next
 
-            top_cm <- sda_num(row[[4]])
-            bot_cm <- sda_num(row[[5]])
+            top_cm <- sda_num(row[[3]])
+            bot_cm <- sda_num(row[[4]])
             if (is.na(top_cm) || is.na(bot_cm)) next
             dz <- min(bot_cm, 30.0) - max(top_cm, 0.0)
             if (dz <= 0.0) next
@@ -416,17 +355,17 @@ fetch_sda_batch <- function(mukey_batch) {
             idx <- match(as.integer(mk_str), mukey_batch)
             if (is.na(idx)) next
 
-            clay_v <- sda_num(row[[6]])
+            clay_v <- sda_num(row[[5]])
             if (!is.na(clay_v)) {
                 clay_num[idx] <- clay_num[idx] + clay_v * dz
                 clay_den[idx] <- clay_den[idx] + dz
             }
-            sand_v <- sda_num(row[[7]])
+            sand_v <- sda_num(row[[6]])
             if (!is.na(sand_v)) {
                 sand_num[idx] <- sand_num[idx] + sand_v * dz
                 sand_den[idx] <- sand_den[idx] + dz
             }
-            ksat_v <- sda_num(row[[8]])
+            ksat_v <- sda_num(row[[7]])
             if (!is.na(ksat_v)) {
                 ksat_num[idx] <- ksat_num[idx] + ksat_v * dz
                 ksat_den[idx] <- ksat_den[idx] + dz
@@ -502,7 +441,7 @@ lookup_sda_mukeys <- function(
         rownames(cache_df) <- NULL
 
         if (!is.null(sda_cache_path)) {
-            write_soils_parquet_atomic(cache_df, sda_cache_path)
+            write_parquet_atomic(cache_df, sda_cache_path)
         }
     } else if (isTRUE(verbose) && length(req_mukeys) > 0L) {
         message(sprintf(
@@ -521,9 +460,7 @@ lookup_sda_mukeys <- function(
     )
 }
 
-# Aggregate point-level landform votes per quarter:
-# strict >50% majority over non-"none" points -> top landform; else "mixed";
-# default "till" if no SDA records exist (manual §4.2 #3)
+# Aggregate point-level landform votes per quarter (§4.2 #3)
 aggregate_quarter_landform <- function(lf_vec) {
     valid <- lf_vec[!is.na(lf_vec) & nzchar(lf_vec) & lf_vec != "none"]
     n_recs <- length(valid)
@@ -573,7 +510,6 @@ attach_soils_batch <- function(
     pt_ksat    <- lut$ksat_r[m_idx]
     pt_landfrm <- ifelse(is.na(m_idx), "none", lut$landform[m_idx])
 
-    # Vectorized quarter-level means over valid non-NA stencil points
     q_idx <- grid_points$qtr_idx
     mean_by_q <- function(v) {
         ok <- !is.na(v)
@@ -582,7 +518,7 @@ attach_soils_batch <- function(
         cnts <- tabulate(q_idx[ok], nbins = n_q)
         res <- rep(NA_real_, n_q)
         hit_q <- as.integer(rownames(sums))
-        res[hit_q] <- as.numeric(sums[, 1]) / cnts[hit_q]
+        res[hit_q] <- as.numeric(sums[, 1L]) / cnts[hit_q]
         res
     }
 
@@ -594,7 +530,6 @@ attach_soils_batch <- function(
     q_ksat   <- mean_by_q(pt_ksat)
     q_n_pts  <- tabulate(q_idx[!is.na(m_idx)], nbins = n_q)
 
-    # Quarter-level landform majority vote
     q_landform <- rep("till", n_q)
     if (n_pts > 0L) {
         split_lf <- split(pt_landfrm, q_idx)
@@ -602,9 +537,8 @@ attach_soils_batch <- function(
         q_landform[q_keys] <- vapply(split_lf, aggregate_quarter_landform, character(1))
     }
 
-    # Lightweight per-county Parquet tables
     q_soils_df <- data.frame(
-        unit_key             = make_soil_unit_key(quarters),
+        unit_key             = make_unit_key(quarters),
         GEOID                = if ("GEOID" %in% names(quarters)) as.character(quarters$GEOID) else rep(NA_character_, n_q),
         poorly_drained_share = round(q_poorly, 6),
         hydric_share         = round(q_hydric, 6),
@@ -617,18 +551,14 @@ attach_soils_batch <- function(
         stringsAsFactors     = FALSE
     )
 
-    p_soils_df <- if (inherits(grid_points, "sf")) st_drop_geometry(grid_points) else as.data.frame(grid_points)
-    if (!all(c("x", "y") %in% names(p_soils_df)) && inherits(grid_points, "sf") && n_pts > 0L) {
-        xy <- st_coordinates(grid_points)
-        p_soils_df$x <- as.numeric(xy[, "X"])
-        p_soils_df$y <- as.numeric(xy[, "Y"])
-    }
+    p_raw <- if (inherits(grid_points, "sf")) st_drop_geometry(grid_points) else as.data.frame(grid_points)
+    pts_5070 <- extract_pts_5070(grid_points)
     p_soils_df <- data.frame(
         GEOID          = if ("GEOID" %in% names(quarters)) as.character(quarters$GEOID[q_idx]) else rep(NA_character_, n_pts),
         qtr_idx        = as.integer(q_idx),
-        pt_idx         = if ("pt_idx" %in% names(p_soils_df)) as.integer(p_soils_df$pt_idx) else seq_len(n_pts),
-        x              = as.numeric(p_soils_df$x),
-        y              = as.numeric(p_soils_df$y),
+        pt_idx         = if ("pt_idx" %in% names(p_raw)) as.integer(p_raw$pt_idx) else seq_len(n_pts),
+        x              = as.numeric(pts_5070[, 1L]),
+        y              = as.numeric(pts_5070[, 2L]),
         mukey          = as.integer(pt_mukey),
         poorly_drained = pt_poorly,
         hydric_pct     = pt_hydric,
@@ -651,7 +581,6 @@ attach_soils_batch <- function(
 }
 
 # Load cached per-county soil Parquet tables directly from disk
-# Returns list(quarters = <data.frame>, grid_points = <data.frame>)
 load_soils_cache <- function(
     cache_dir = "data/soils/counties",
     geoids = NULL
@@ -695,16 +624,6 @@ load_soils_cache <- function(
 
 # Attach gNATSGO + NRCS SDA static soil attributes and surface landform to
 # CDL-filtered PLSS quarters and stencil points, with two-layer Parquet caching.
-# - quarters: sf or data.frame of PLSS quarters (typically output of filter_stable_cropland)
-# - grid_points: sf or data.frame of stencil points with column `qtr_idx`
-# - cache_dir: directory for per-county soil Parquets (`NULL` disables per-county cache)
-# - sda_cache_path: global shared `mukey` SDA Parquet cache (`NULL` disables SDA cache)
-# - force_refresh: TRUE re-samples gNATSGO and re-computes county soils even if cached
-# Returns list(
-#   quarters    = <input quarters with soil columns attached>,
-#   grid_points = <input grid_points with mukey + point soil columns attached>,
-#   stats       = <named list of counts, cache hits, landform breakdown, and timing>
-# )
 attach_gnatsgo_soils <- function(
     quarters,
     grid_points,
@@ -719,29 +638,31 @@ attach_gnatsgo_soils <- function(
     n_q <- nrow(quarters)
     n_pts <- nrow(grid_points)
 
-    soil_q_cols <- c(
-        "poorly_drained_share", "hydric_share", "slope_mu",
-        "clay_pct", "sand_pct", "ksat_r", "landform", "n_soil_pts"
-    )
-    soil_p_cols <- c(
-        "mukey", "poorly_drained", "hydric_pct", "slope_mu",
-        "clay_pct", "sand_pct", "ksat_r", "landform"
-    )
-
     if (n_q == 0L || n_pts == 0L) {
-        quarters$poorly_drained_share <- numeric(n_q)
-        quarters$hydric_share <- numeric(n_q)
-        quarters$slope_mu <- numeric(n_q)
-        quarters$clay_pct <- numeric(n_q)
-        quarters$sand_pct <- numeric(n_q)
-        quarters$ksat_r <- numeric(n_q)
-        quarters$landform <- character(n_q)
-        quarters$n_soil_pts <- integer(n_q)
+        quarters$poorly_drained_share <- rep(NA_real_, n_q)
+        quarters$hydric_share         <- rep(NA_real_, n_q)
+        quarters$slope_mu             <- rep(NA_real_, n_q)
+        quarters$clay_pct             <- rep(NA_real_, n_q)
+        quarters$sand_pct             <- rep(NA_real_, n_q)
+        quarters$ksat_r               <- rep(NA_real_, n_q)
+        quarters$landform             <- rep("till", n_q)
+        quarters$n_soil_pts           <- rep(0L, n_q)
+
+        grid_points$mukey          <- rep(NA_integer_, n_pts)
+        grid_points$poorly_drained <- rep(NA_real_, n_pts)
+        grid_points$hydric_pct     <- rep(NA_real_, n_pts)
+        grid_points$slope_mu       <- rep(NA_real_, n_pts)
+        grid_points$clay_pct       <- rep(NA_real_, n_pts)
+        grid_points$sand_pct       <- rep(NA_real_, n_pts)
+        grid_points$ksat_r         <- rep(NA_real_, n_pts)
+        grid_points$landform       <- rep("none", n_pts)
+
         elapsed_sec <- proc.time()[["elapsed"]] - t_start
         stats <- list(
             quarters_total   = n_q,
             points_total     = n_pts,
             points_with_soil = 0L,
+            points_soil_pct  = 0.0,
             counties_cached  = 0L,
             counties_queried = 0L,
             mukeys_new       = 0L,
@@ -757,9 +678,7 @@ attach_gnatsgo_soils <- function(
     }
 
     use_county_cache <- !is.null(cache_dir) && ("GEOID" %in% names(quarters))
-    if (use_county_cache) {
-        dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
-    }
+    if (use_county_cache) dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
 
     if (isTRUE(verbose)) {
         message(sprintf(
@@ -770,7 +689,6 @@ attach_gnatsgo_soils <- function(
         ))
     }
 
-    # Pre-allocate output vectors aligned strictly to input `quarters` and `grid_points`
     q_poorly   <- rep(NA_real_, n_q)
     q_hydric   <- rep(NA_real_, n_q)
     q_slope    <- rep(NA_real_, n_q)
@@ -806,25 +724,23 @@ attach_gnatsgo_soils <- function(
             q_rows <- q_rows_by_g[[g]]
             pt_rows <- pt_rows_by_g[[g]]
             q_sub <- quarters[q_rows, ]
-            sub_keys <- make_soil_unit_key(q_sub)
+            sub_keys <- make_unit_key(q_sub)
             paths <- soils_cache_paths(cache_dir, g)
             is_cached <- !isTRUE(force_refresh) && file.exists(paths$quarters) && file.exists(paths$points)
 
             if (is_cached) {
-                q_df <- as.data.frame(read_parquet(paths$quarters))
+                orig_q_df <- as.data.frame(read_parquet(paths$quarters))
                 p_df <- as.data.frame(read_parquet(paths$points))
 
-                # Verify cache matches current county quarters; if mismatched, stop with clear hint
-                m_q <- match(sub_keys, q_df$unit_key)
+                m_q <- match(sub_keys, orig_q_df$unit_key)
                 if (any(is.na(m_q))) {
                     stop(sprintf(
                         "Cached soils unit_key mismatch for GEOID '%s'; re-run with force_refresh = TRUE.",
                         g
                     ))
                 }
-                q_df <- q_df[m_q, , drop = FALSE]
+                q_df <- orig_q_df[m_q, , drop = FALSE]
 
-                # Align cached point rows back to `pt_rows` via (unit_key, pt_idx)
                 if (!is.null(pt_rows) && length(pt_rows) > 0L) {
                     p_sub <- grid_points[pt_rows, ]
                     local_q <- match(p_sub$qtr_idx, q_rows)
@@ -832,8 +748,6 @@ attach_gnatsgo_soils <- function(
                         sub_keys[local_q], "#",
                         if ("pt_idx" %in% names(p_sub)) p_sub$pt_idx else seq_along(pt_rows)
                     )
-                    # Map cached p_df$qtr_idx (which indexed cached q_df before reordering)
-                    orig_q_df <- as.data.frame(read_parquet(paths$quarters))
                     cached_p_keys <- paste0(orig_q_df$unit_key[p_df$qtr_idx], "#", p_df$pt_idx)
                     m_p <- match(req_p_keys, cached_p_keys)
                     if (any(is.na(m_p))) {
@@ -875,8 +789,8 @@ attach_gnatsgo_soils <- function(
                 total_sda_sec <- total_sda_sec + res_c$sda_sec
                 total_mukeys_new <- total_mukeys_new + res_c$mukeys_new
 
-                write_soils_parquet_atomic(p_df, paths$points)
-                write_soils_parquet_atomic(q_df, paths$quarters)
+                write_parquet_atomic(p_df, paths$points)
+                write_parquet_atomic(q_df, paths$quarters)
                 n_counties_queried <- n_counties_queried + 1L
 
                 if (isTRUE(verbose)) {

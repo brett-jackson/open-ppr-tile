@@ -26,69 +26,21 @@
 #    `<cache_dir>/<GEOID>_terrain_points.parquet` atomically so reruns skip
 #    all STAC/COG downloads and DEM computations.
 
-library(sf)
+if (!exists("PPR_UTILS_LOADED", mode = "logical")) {
+    .ofile <- NULL
+    for (.fr in rev(sys.frames())) {
+        if (!is.null(.fr$ofile)) { .ofile <- .fr$ofile; break }
+    }
+    .utils_candidates <- c(if (!is.null(.ofile)) file.path(dirname(.ofile), "utils.R"), "src/utils.R", "utils.R")
+    .utils_hit <- .utils_candidates[nzchar(.utils_candidates) & file.exists(.utils_candidates)][1]
+    if (is.na(.utils_hit)) stop("Could not locate 'src/utils.R'; run from repository root or source 'src/utils.R' first.")
+    source(.utils_hit)
+    rm(.ofile, .fr, .utils_candidates, .utils_hit)
+}
+
 library(rstac)
-library(terra)
-library(arrow)
 
-TERRAIN_STAC_URL <- "https://planetarycomputer.microsoft.com/api/stac/v1"
 TERRAIN_COLLECTION <- "3dep-seamless"
-
-# Configure GDAL HTTP/COG settings for reliable remote reads via /vsicurl/
-configure_terrain_gdal_http <- function() {
-    Sys.setenv(
-        GDAL_DISABLE_READDIR_ON_OPEN       = "EMPTY_DIR",
-        CPL_VSIL_CURL_ALLOWED_EXTENSIONS   = ".tif,.tiff",
-        GDAL_HTTP_MULTIRANGE               = "YES",
-        GDAL_HTTP_MERGE_CONSECUTIVE_RANGES = "YES",
-        GDAL_HTTP_MAX_RETRY                = "4",
-        GDAL_HTTP_RETRY_DELAY              = "5",
-        GDAL_HTTP_CONNECTTIMEOUT           = "30",
-        GDAL_HTTP_TIMEOUT                  = "120",
-        GDAL_HTTP_LOW_SPEED_TIME           = "60",
-        GDAL_HTTP_LOW_SPEED_LIMIT          = "1000",
-        VSI_CACHE                          = "TRUE",
-        VSI_CACHE_SIZE                     = "64000000"
-    )
-}
-configure_terrain_gdal_http()
-
-# Generic retry helper with linear backoff
-t3_with_retries <- function(fn, attempts = 3L, base_delay = 2.0) {
-    for (attempt in seq_len(attempts)) {
-        res <- tryCatch(
-            list(ok = TRUE, value = fn(attempt)),
-            error = function(e) list(ok = FALSE, err = e)
-        )
-        if (res$ok) return(res$value)
-        if (attempt == attempts) stop(res$err)
-        Sys.sleep(base_delay * attempt)
-    }
-}
-
-# Build deterministic per-quarter key matching usda_cdl.R / gnatsgo_nrcs.R
-t3_make_unit_key <- function(quarters) {
-    if ("unit_key" %in% names(quarters)) return(as.character(quarters$unit_key))
-    key_cols <- c("GEOID", "PLSSID", "FRSTDIVID", "quarter_code")
-    if (all(key_cols %in% names(quarters))) {
-        return(paste(
-            quarters$GEOID, quarters$PLSSID, quarters$FRSTDIVID, quarters$quarter_code,
-            sep = "|"
-        ))
-    }
-    as.character(seq_len(nrow(quarters)))
-}
-
-# Atomic Parquet write
-t3_write_parquet_atomic <- function(df, path) {
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    tmp <- paste0(path, ".tmp")
-    on.exit(if (file.exists(tmp)) unlink(tmp), add = TRUE)
-    write_parquet(df, tmp)
-    ok <- file.rename(tmp, path)
-    if (!ok) stop(sprintf("Failed to rename temporary Parquet '%s' -> '%s'", tmp, path))
-    invisible(path)
-}
 
 terrain_cache_paths <- function(cache_dir, geoid) {
     list(
@@ -106,7 +58,6 @@ t3_uniform_filter_2d <- function(mat, k) {
     nr <- nrow(mat)
     nc <- ncol(mat)
 
-    # 1. Vertical pass (along rows)
     row_pad <- rbind(
         mat[rep(1L, r), , drop = FALSE],
         mat,
@@ -115,7 +66,6 @@ t3_uniform_filter_2d <- function(mat, k) {
     cs_v <- rbind(matrix(0.0, nrow = 1L, ncol = nc), apply(row_pad, 2L, cumsum))
     tmp <- (cs_v[(k + 1L):(nr + k), , drop = FALSE] - cs_v[seq_len(nr), , drop = FALSE]) / k
 
-    # 2. Horizontal pass (along columns, transposed for column-major cumsum speed)
     tmp_t <- t(tmp)
     col_pad <- rbind(
         tmp_t[rep(1L, r), , drop = FALSE],
@@ -138,16 +88,16 @@ t3_gradient_2d <- function(dem, dy, dx) {
         gy[2L:(nr - 1L), ] <- (dem[3L:nr, , drop = FALSE] - dem[1L:(nr - 2L), , drop = FALSE]) / (2.0 * dy)
     }
     if (nr >= 2L) {
-        gy[1L, ]  <- (dem[2L, ] - dem[1L, ]) / dy
-        gy[nr, ]  <- (dem[nr, ] - dem[nr - 1L, ]) / dy
+        gy[1L, ] <- (dem[2L, ] - dem[1L, ]) / dy
+        gy[nr, ] <- (dem[nr, ] - dem[nr - 1L, ]) / dy
     }
 
     if (nc >= 3L) {
         gx[, 2L:(nc - 1L)] <- (dem[, 3L:nc, drop = FALSE] - dem[, 1L:(nc - 2L), drop = FALSE]) / (2.0 * dx)
     }
     if (nc >= 2L) {
-        gx[, 1L]  <- (dem[, 2L] - dem[, 1L]) / dx
-        gx[, nc]  <- (dem[, nc] - dem[, nc - 1L]) / dx
+        gx[, 1L] <- (dem[, 2L] - dem[, 1L]) / dx
+        gx[, nc] <- (dem[, nc] - dem[, nc - 1L]) / dx
     }
     list(gy = gy, gx = gx)
 }
@@ -167,11 +117,9 @@ t3_local_dep_fill <- function(sub_dem, max_iter = 25L, tol_m = 0.002) {
     down_r  <- c(2L:sr, sr)
 
     for (iter in seq_len(max_iter)) {
-        # Separable 3x3 minimum filter
         h_min <- pmin(filled[, left_c, drop = FALSE], filled, filled[, right_c, drop = FALSE])
         m3    <- pmin(h_min[up_r, , drop = FALSE], h_min, h_min[down_r, , drop = FALSE])
         nxt   <- pmax(m3, sub_dem)
-        # Keep outer 1-pixel rim pinned to sub_dem
         nxt[1L, ] <- sub_dem[1L, ]
         nxt[sr, ] <- sub_dem[sr, ]
         nxt[, 1L] <- sub_dem[, 1L]
@@ -193,8 +141,8 @@ query_3dep_items <- function(geom, verbose = TRUE) {
         message("[3DEP] Querying Planetary Computer STAC for 3dep-seamless tiles...")
     }
 
-    col <- t3_with_retries(function(attempt) {
-        stac(TERRAIN_STAC_URL) |>
+    col <- with_retries(function(attempt) {
+        stac(PC_STAC_URL) |>
             stac_search(
                 collections = TERRAIN_COLLECTION,
                 bbox        = bbox_vec,
@@ -208,7 +156,6 @@ query_3dep_items <- function(geom, verbose = TRUE) {
         !is.null(f$assets$data) && !is.null(f$assets$data$href)
     }, col$features)
 
-    # Prefer 10 m seamless tiles (gsd <= 15); fallback to any item with data asset
     f10 <- Filter(function(f) {
         g <- suppressWarnings(as.numeric(f$properties$gsd))
         length(g) == 1L && is.finite(g) && g <= 15
@@ -230,25 +177,29 @@ query_3dep_items <- function(geom, verbose = TRUE) {
 
 # Compute quarter center coordinates in EPSG:5070
 t3_get_quarter_centers_5070 <- function(quarters, grid_points) {
+    n_q <- nrow(quarters)
+    if (n_q == 0L) {
+        return(matrix(numeric(0), nrow = 0L, ncol = 2L, dimnames = list(NULL, c("X", "Y"))))
+    }
     if (all(c("cx", "cy") %in% names(quarters))) {
-        return(cbind(as.numeric(quarters$cx), as.numeric(quarters$cy)))
+        return(cbind(X = as.numeric(quarters$cx), Y = as.numeric(quarters$cy)))
     }
     if (inherits(quarters, "sf")) {
         g5070 <- st_transform(st_geometry(quarters), 5070)
         return(st_coordinates(st_point_on_surface(g5070)))
     }
-    # Fallback: mean of each quarter's stencil points
-    n_q <- nrow(quarters)
-    q_idx <- grid_points$qtr_idx
     cx <- rep(NA_real_, n_q)
     cy <- rep(NA_real_, n_q)
-    sx <- rowsum(as.numeric(grid_points$x), q_idx, reorder = FALSE)
-    sy <- rowsum(as.numeric(grid_points$y), q_idx, reorder = FALSE)
-    cnt <- tabulate(q_idx, nbins = n_q)
-    hit <- as.integer(rownames(sx))
-    cx[hit] <- as.numeric(sx[, 1L]) / cnt[hit]
-    cy[hit] <- as.numeric(sy[, 1L]) / cnt[hit]
-    cbind(cx, cy)
+    if (nrow(grid_points) > 0L) {
+        q_idx <- grid_points$qtr_idx
+        sx <- rowsum(as.numeric(grid_points$x), q_idx, reorder = FALSE)
+        sy <- rowsum(as.numeric(grid_points$y), q_idx, reorder = FALSE)
+        cnt <- tabulate(q_idx, nbins = n_q)
+        hit <- as.integer(rownames(sx))
+        cx[hit] <- as.numeric(sx[, 1L]) / cnt[hit]
+        cy[hit] <- as.numeric(sy[, 1L]) / cnt[hit]
+    }
+    cbind(X = cx, Y = cy)
 }
 
 # Core uncached 3DEP terrain extraction for a single batch (typically one county)
@@ -263,24 +214,7 @@ attach_terrain_batch <- function(
     n_pts <- nrow(grid_points)
 
     q_centers_5070 <- t3_get_quarter_centers_5070(quarters, grid_points)
-    if (all(c("x", "y") %in% names(grid_points)) &&
-        (!inherits(grid_points, "sf") || identical(st_crs(grid_points)$epsg, 5070L))) {
-        pts_5070 <- cbind(as.numeric(grid_points$x), as.numeric(grid_points$y))
-    } else {
-        pts_5070 <- st_coordinates(st_transform(grid_points, 5070))
-    }
-
-    geom_for_bbox <- st_as_sf(
-        data.frame(
-            x = range(c(q_centers_5070[, 1L], pts_5070[, 1L]), na.rm = TRUE),
-            y = range(c(q_centers_5070[, 2L], pts_5070[, 2L]), na.rm = TRUE)
-        ),
-        coords = c("x", "y"),
-        crs = 5070
-    )
-
-    item_col <- query_3dep_items(geom_for_bbox, verbose = verbose)
-    n_tiles <- length(item_col$features)
+    pts_5070 <- extract_pts_5070(grid_points)
 
     rel_elev_400m    <- rep(NA_real_, n_q)
     rel_elev_p10     <- rep(NA_real_, n_q)
@@ -292,9 +226,18 @@ attach_terrain_batch <- function(
     local_relief_std <- rep(NA_real_, n_q)
     pt_rel_elev      <- rep(NA_real_, n_pts)
 
+    all_xy <- rbind(q_centers_5070, pts_5070)
+    geom_for_bbox <- bbox_sf_5070_from_pts(all_xy)
+    n_tiles <- 0L
     t_cog <- proc.time()[["elapsed"]]
+
+    if (!is.null(geom_for_bbox)) {
+        item_col <- query_3dep_items(geom_for_bbox, verbose = verbose)
+        n_tiles <- length(item_col$features)
+    }
+
     if (n_tiles > 0L) {
-        signed <- t3_with_retries(
+        signed <- with_retries(
             function(attempt) items_sign(item_col, sign_fn = sign_planetary_computer()),
             attempts = 3L,
             base_delay = 2.0
@@ -305,12 +248,12 @@ attach_terrain_batch <- function(
         p_crs_cache <- list()
 
         for (i in seq_len(n_tiles)) {
-            unassigned_q <- which(is.na(rel_elev_400m))
-            unassigned_p <- which(is.na(pt_rel_elev))
+            unassigned_q <- which(is.na(rel_elev_400m) & is.finite(q_centers_5070[, 1L]) & is.finite(q_centers_5070[, 2L]))
+            unassigned_p <- which(is.na(pt_rel_elev) & is.finite(pts_5070[, 1L]) & is.finite(pts_5070[, 2L]))
             if (length(unassigned_q) == 0L && length(unassigned_p) == 0L) break
 
             if ((proc.time()[["elapsed"]] - signed_at) > 420) {
-                signed <- t3_with_retries(
+                signed <- with_retries(
                     function(attempt) items_sign(item_col, sign_fn = sign_planetary_computer()),
                     attempts = 3L,
                     base_delay = 2.0
@@ -318,7 +261,7 @@ attach_terrain_batch <- function(
                 signed_at <- proc.time()[["elapsed"]]
             }
 
-            tile_out <- t3_with_retries(function(attempt) {
+            tile_out <- with_retries(function(attempt) {
                 if (attempt > 1L) {
                     signed <<- items_sign(item_col, sign_fn = sign_planetary_computer())
                     signed_at <<- proc.time()[["elapsed"]]
@@ -326,42 +269,60 @@ attach_terrain_batch <- function(
                 href <- signed$features[[i]]$assets$data$href
                 r <- rast(href, opts = open_opts, vsi = TRUE)
                 key <- crs(r)
-
-                if (is.null(q_crs_cache[[key]])) {
-                    q_sf <- st_as_sf(
-                        data.frame(x = q_centers_5070[, 1L], y = q_centers_5070[, 2L]),
-                        coords = c("x", "y"),
-                        crs = 5070
-                    )
-                    q_crs_cache[[key]] <<- st_coordinates(st_transform(q_sf, crs(r)))
-                }
-                if (is.null(p_crs_cache[[key]])) {
-                    p_sf <- st_as_sf(
-                        data.frame(x = pts_5070[, 1L], y = pts_5070[, 2L]),
-                        coords = c("x", "y"),
-                        crs = 5070
-                    )
-                    p_crs_cache[[key]] <<- st_coordinates(st_transform(p_sf, crs(r)))
-                }
-                q_xy <- q_crs_cache[[key]]
-                p_xy <- p_crs_cache[[key]]
-
                 e <- ext(r)
-                in_q <- unassigned_q[
-                    q_xy[unassigned_q, 1L] >= e$xmin & q_xy[unassigned_q, 1L] <= e$xmax &
-                    q_xy[unassigned_q, 2L] >= e$ymin & q_xy[unassigned_q, 2L] <= e$ymax
-                ]
-                in_p <- unassigned_p[
-                    p_xy[unassigned_p, 1L] >= e$xmin & p_xy[unassigned_p, 1L] <= e$xmax &
-                    p_xy[unassigned_p, 2L] >= e$ymin & p_xy[unassigned_p, 2L] <= e$ymax
-                ]
+
+                in_q <- integer(0)
+                q_xy <- NULL
+                if (length(unassigned_q) > 0L) {
+                    if (is.null(q_crs_cache[[key]])) {
+                        ok_q <- is.finite(q_centers_5070[, 1L]) & is.finite(q_centers_5070[, 2L])
+                        q_mat <- matrix(NA_real_, nrow = n_q, ncol = 2L)
+                        if (any(ok_q)) {
+                            q_sf <- st_as_sf(
+                                data.frame(x = q_centers_5070[ok_q, 1L], y = q_centers_5070[ok_q, 2L]),
+                                coords = c("x", "y"),
+                                crs = 5070
+                            )
+                            q_mat[ok_q, ] <- st_coordinates(st_transform(q_sf, crs(r)))
+                        }
+                        q_crs_cache[[key]] <<- q_mat
+                    }
+                    q_xy <- q_crs_cache[[key]]
+                    in_q <- unassigned_q[
+                        q_xy[unassigned_q, 1L] >= e$xmin & q_xy[unassigned_q, 1L] <= e$xmax &
+                        q_xy[unassigned_q, 2L] >= e$ymin & q_xy[unassigned_q, 2L] <= e$ymax
+                    ]
+                }
+
+                in_p <- integer(0)
+                p_xy <- NULL
+                if (length(unassigned_p) > 0L) {
+                    if (is.null(p_crs_cache[[key]])) {
+                        ok_p <- is.finite(pts_5070[, 1L]) & is.finite(pts_5070[, 2L])
+                        p_mat <- matrix(NA_real_, nrow = n_pts, ncol = 2L)
+                        if (any(ok_p)) {
+                            p_sf <- st_as_sf(
+                                data.frame(x = pts_5070[ok_p, 1L], y = pts_5070[ok_p, 2L]),
+                                coords = c("x", "y"),
+                                crs = 5070
+                            )
+                            p_mat[ok_p, ] <- st_coordinates(st_transform(p_sf, crs(r)))
+                        }
+                        p_crs_cache[[key]] <<- p_mat
+                    }
+                    p_xy <- p_crs_cache[[key]]
+                    in_p <- unassigned_p[
+                        p_xy[unassigned_p, 1L] >= e$xmin & p_xy[unassigned_p, 1L] <= e$xmax &
+                        p_xy[unassigned_p, 2L] >= e$ymin & p_xy[unassigned_p, 2L] <= e$ymax
+                    ]
+                }
+
                 if (length(in_q) == 0L && length(in_p) == 0L) return(NULL)
 
-                # Pad window by pad_px (~640 m) on all four sides for edge-free filtering
                 rx <- res(r)[1L]
                 ry <- res(r)[2L]
-                all_x <- c(q_xy[in_q, 1L], p_xy[in_p, 1L])
-                all_y <- c(q_xy[in_q, 2L], p_xy[in_p, 2L])
+                all_x <- c(if (length(in_q) > 0L) q_xy[in_q, 1L], if (length(in_p) > 0L) p_xy[in_p, 1L])
+                all_y <- c(if (length(in_q) > 0L) q_xy[in_q, 2L], if (length(in_p) > 0L) p_xy[in_p, 2L])
                 win_ext <- ext(
                     max(e$xmin, min(all_x) - pad_px * rx),
                     min(e$xmax, max(all_x) + pad_px * rx),
@@ -376,7 +337,6 @@ attach_terrain_batch <- function(
                 if (all(bad)) return(NULL)
                 if (any(bad)) dem[bad] <- median(dem[!bad])
 
-                # Metric grid spacing (§4.3 #2)
                 ew <- ext(r_win)
                 if (is.lonlat(r_win)) {
                     phi_rad <- 0.5 * (ew$ymin + ew$ymax) * pi / 180.0
@@ -388,7 +348,6 @@ attach_terrain_batch <- function(
                 }
                 cell_m <- 0.5 * (dx_m + dy_m)
 
-                # Tile-wide continuous terrain surfaces (§4.3 #3)
                 k400 <- max(5L, as.integer(round(800.0 / cell_m)))
                 if (k400 %% 2L == 0L) k400 <- k400 + 1L
                 rel <- dem - t3_uniform_filter_2d(dem, k400)
@@ -402,7 +361,6 @@ attach_terrain_batch <- function(
                 nr_w <- nrow(dem)
                 nc_w <- ncol(dem)
 
-                # Sample pt_rel_elev at stencil points inside this tile
                 p_vals <- NULL
                 if (length(in_p) > 0L) {
                     p_rows <- rowFromY(r_win, p_xy[in_p, 2L])
@@ -416,7 +374,6 @@ attach_terrain_batch <- function(
                     }
                 }
 
-                # Strictly local-window depression fill & quarter summaries (§4.3 #4-#5)
                 q_res <- NULL
                 if (length(in_q) > 0L) {
                     half_px <- max(4L, as.integer(round(400.0 / cell_m)))
@@ -424,14 +381,14 @@ attach_terrain_batch <- function(
                     q_cols_w <- colFromX(r_win, q_xy[in_q, 1L])
 
                     nq_t <- length(in_q)
-                    v_rel_m <- rep(NA_real_, nq_t)
+                    v_rel_m  <- rep(NA_real_, nq_t)
                     v_rel_10 <- rep(NA_real_, nq_t)
-                    v_slp_m <- rep(NA_real_, nq_t)
+                    v_slp_m  <- rep(NA_real_, nq_t)
                     v_slp_90 <- rep(NA_real_, nq_t)
-                    v_twi_m <- rep(NA_real_, nq_t)
+                    v_twi_m  <- rep(NA_real_, nq_t)
                     v_twi_90 <- rep(NA_real_, nq_t)
-                    v_dep_m <- rep(NA_real_, nq_t)
-                    v_std <- rep(NA_real_, nq_t)
+                    v_dep_m  <- rep(NA_real_, nq_t)
+                    v_std    <- rep(NA_real_, nq_t)
 
                     for (j in seq_len(nq_t)) {
                         cr <- q_rows_w[j]
@@ -453,12 +410,11 @@ attach_terrain_batch <- function(
                         v_twi_m[j]  <- mean(sub_twi)
                         v_twi_90[j] <- as.numeric(quantile(sub_twi, probs = 0.90, names = FALSE))
                         v_dep_m[j]  <- mean(sub_dep)
-                        # Population std dev matching numpy.std(sub_dem)
                         v_std[j]    <- sqrt(mean((sub_dem - mean(sub_dem))^2))
                     }
 
                     q_res <- list(
-                        idx = in_q,
+                        idx              = in_q,
                         rel_elev_400m    = v_rel_m,
                         rel_elev_p10     = v_rel_10,
                         slope_deg_mean   = v_slp_m,
@@ -501,7 +457,7 @@ attach_terrain_batch <- function(
     terrain_sec <- proc.time()[["elapsed"]] - t_cog
 
     q_terrain_df <- data.frame(
-        unit_key         = t3_make_unit_key(quarters),
+        unit_key         = make_unit_key(quarters),
         GEOID            = if ("GEOID" %in% names(quarters)) as.character(quarters$GEOID) else rep(NA_character_, n_q),
         rel_elev_400m    = round(rel_elev_400m, 5),
         rel_elev_p10     = round(rel_elev_p10, 5),
@@ -535,7 +491,6 @@ attach_terrain_batch <- function(
 }
 
 # Load cached per-county 3DEP terrain Parquet tables directly from disk
-# Returns list(quarters = <data.frame>, grid_points = <data.frame>)
 load_terrain_cache <- function(
     cache_dir = "data/terrain/counties",
     geoids = NULL
@@ -591,21 +546,30 @@ attach_3dep_terrain <- function(
     n_q <- nrow(quarters)
     n_pts <- nrow(grid_points)
 
-    if (n_q == 0L || n_pts == 0L) {
-        quarters$rel_elev_400m    <- numeric(n_q)
-        quarters$rel_elev_p10     <- numeric(n_q)
-        quarters$slope_deg_mean   <- numeric(n_q)
-        quarters$slope_deg_p90    <- numeric(n_q)
-        quarters$twi_mean         <- numeric(n_q)
-        quarters$twi_p90          <- numeric(n_q)
-        quarters$dep_depth_mean   <- numeric(n_q)
-        quarters$local_relief_std <- numeric(n_q)
-        grid_points$pt_rel_elev   <- numeric(n_pts)
+    if (n_q == 0L && n_pts == 0L) {
+        quarters$rel_elev_400m    <- numeric(0)
+        quarters$rel_elev_p10     <- numeric(0)
+        quarters$slope_deg_mean   <- numeric(0)
+        quarters$slope_deg_p90    <- numeric(0)
+        quarters$twi_mean         <- numeric(0)
+        quarters$twi_p90          <- numeric(0)
+        quarters$dep_depth_mean   <- numeric(0)
+        quarters$local_relief_std <- numeric(0)
+        grid_points$pt_rel_elev   <- numeric(0)
         elapsed_sec <- proc.time()[["elapsed"]] - t_start
         return(list(
             quarters    = quarters,
             grid_points = grid_points,
-            stats       = list(quarters_total = n_q, points_total = n_pts, counties_cached = 0L, counties_queried = 0L, elapsed_sec = round(elapsed_sec, 2))
+            stats       = list(
+                quarters_total   = 0L,
+                quarters_valid   = 0L,
+                points_total     = 0L,
+                points_valid     = 0L,
+                counties_cached  = 0L,
+                counties_queried = 0L,
+                terrain_sec      = 0.0,
+                elapsed_sec      = round(elapsed_sec, 2)
+            )
         ))
     }
 
@@ -638,14 +602,18 @@ attach_3dep_terrain <- function(
         geoids <- unique(as.character(quarters$GEOID))
         n_geoids <- length(geoids)
         q_rows_by_g <- split(seq_len(n_q), as.character(quarters$GEOID))
-        pt_rows_by_g <- split(seq_len(n_pts), as.character(quarters$GEOID[grid_points$qtr_idx]))
+        pt_rows_by_g <- if (n_pts > 0L) {
+            split(seq_len(n_pts), as.character(quarters$GEOID[grid_points$qtr_idx]))
+        } else {
+            list()
+        }
 
         for (k in seq_len(n_geoids)) {
             g <- geoids[k]
             q_rows <- q_rows_by_g[[g]]
             pt_rows <- pt_rows_by_g[[g]]
             q_sub <- quarters[q_rows, ]
-            sub_keys <- t3_make_unit_key(q_sub)
+            sub_keys <- make_unit_key(q_sub)
             paths <- terrain_cache_paths(cache_dir, g)
             is_cached <- !isTRUE(force_refresh) && file.exists(paths$quarters) && file.exists(paths$points)
 
@@ -707,8 +675,8 @@ attach_3dep_terrain <- function(
                 p_df <- res_c$points_terrain
                 total_terrain_sec <- total_terrain_sec + res_c$terrain_sec
 
-                t3_write_parquet_atomic(p_df, paths$points)
-                t3_write_parquet_atomic(q_df, paths$quarters)
+                write_parquet_atomic(p_df, paths$points)
+                write_parquet_atomic(q_df, paths$quarters)
                 n_queried <- n_queried + 1L
 
                 if (isTRUE(verbose)) {
@@ -784,11 +752,13 @@ attach_3dep_terrain <- function(
     )
 
     if (isTRUE(verbose)) {
+        q_pct <- if (n_q > 0L) 100 * q_valid / n_q else 0.0
+        p_pct <- if (n_pts > 0L) 100 * p_valid / n_pts else 0.0
         message(sprintf(
             "[3DEP] Summary (%.2fs total; %d cached, %d queried):\n  Quarters valid: %s / %s (%.1f%%) | Points valid: %s / %s (%.1f%%)\n  Mean terrain:   slope=%.3f deg | twi=%.2f | dep_depth=%.4f m | relief_std=%.3f m",
             stats$elapsed_sec, stats$counties_cached, stats$counties_queried,
-            format(q_valid, big.mark = ","), format(n_q, big.mark = ","), 100 * q_valid / n_q,
-            format(p_valid, big.mark = ","), format(n_pts, big.mark = ","), 100 * p_valid / n_pts,
+            format(q_valid, big.mark = ","), format(n_q, big.mark = ","), q_pct,
+            format(p_valid, big.mark = ","), format(n_pts, big.mark = ","), p_pct,
             mean(q_slp_m, na.rm = TRUE), mean(q_twi_m, na.rm = TRUE),
             mean(q_dep_m, na.rm = TRUE), mean(q_std, na.rm = TRUE)
         ))

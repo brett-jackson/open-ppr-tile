@@ -16,7 +16,8 @@
 #    where w_wt(date) is the daily Daymet + Hooghoudt water-table separation
 #    calendar (cm).
 # 4. Pixel QA, scaling & aggregation (OVERVIEW_LEVEL=1, ~120 m): Clears
-#    QA_PIXEL bits {0,1,2,3,4,5,7} (bitmask 191), applies USGS C2 L2 scaling
+#    QA_PIXEL bits {0,1,2,3,4,5,7} (bitmask 191), samples optical/thermal
+#    bands strictly over clear pixels (`clr`), applies USGS C2 L2 scaling
 #    to red, nir08, swir22, and lwir11/lwir, and computes per-quarter medians
 #    plus within-field microtopographic contrasts (3 lowest minus 3 highest
 #    3DEP `pt_rel_elev` stencil points), accumulated as both unweighted
@@ -29,12 +30,20 @@
 #   - `grid_points$pt_rel_elev` from 3DEP terrain (§4.3)
 #   - `w_wt_by_county` daily Hooghoudt weights from Daymet (§6.4)
 
-library(sf)
-library(rstac)
-library(terra)
-library(arrow)
+if (!exists("PPR_UTILS_LOADED", mode = "logical")) {
+    .ofile <- NULL
+    for (.fr in rev(sys.frames())) {
+        if (!is.null(.fr$ofile)) { .ofile <- .fr$ofile; break }
+    }
+    .utils_candidates <- c(if (!is.null(.ofile)) file.path(dirname(.ofile), "utils.R"), "src/utils.R", "utils.R")
+    .utils_hit <- .utils_candidates[nzchar(.utils_candidates) & file.exists(.utils_candidates)][1]
+    if (is.na(.utils_hit)) stop("Could not locate 'src/utils.R'; run from repository root or source 'src/utils.R' first.")
+    source(.utils_hit)
+    rm(.ofile, .fr, .utils_candidates, .utils_hit)
+}
 
-LANDSAT_STAC_URL <- "https://planetarycomputer.microsoft.com/api/stac/v1"
+library(rstac)
+
 LANDSAT_COLLECTION <- "landsat-c2-l2"
 LANDSAT_QA_MASK <- 191L # bits {0,1,2,3,4,5,7}: Fill, Dilated, Cirrus, Cloud, Shadow, Snow, Water
 
@@ -47,204 +56,8 @@ LANDSAT_EPOCHS <- list(
     "2022" = list(years = 2022:2024, platforms = c("landsat-8", "landsat-9"))
 )
 
-# Configure GDAL HTTP/COG settings for reliable remote reads via /vsicurl/
-configure_landsat_gdal_http <- function() {
-    Sys.setenv(
-        GDAL_DISABLE_READDIR_ON_OPEN       = "EMPTY_DIR",
-        CPL_VSIL_CURL_ALLOWED_EXTENSIONS   = ".tif,.tiff",
-        GDAL_HTTP_MULTIRANGE               = "YES",
-        GDAL_HTTP_MERGE_CONSECUTIVE_RANGES = "YES",
-        GDAL_HTTP_MAX_RETRY                = "4",
-        GDAL_HTTP_RETRY_DELAY              = "5",
-        GDAL_HTTP_CONNECTTIMEOUT           = "30",
-        GDAL_HTTP_TIMEOUT                  = "120",
-        GDAL_HTTP_LOW_SPEED_TIME           = "60",
-        GDAL_HTTP_LOW_SPEED_LIMIT          = "1000",
-        VSI_CACHE                          = "TRUE",
-        VSI_CACHE_SIZE                     = "64000000"
-    )
-}
-configure_landsat_gdal_http()
-
-# Generic retry helper with linear backoff
-ls_with_retries <- function(fn, attempts = 3L, base_delay = 2.0) {
-    for (attempt in seq_len(attempts)) {
-        res <- tryCatch(
-            list(ok = TRUE, value = fn(attempt)),
-            error = function(e) list(ok = FALSE, err = e)
-        )
-        if (res$ok) return(res$value)
-        if (attempt == attempts) stop(res$err)
-        Sys.sleep(base_delay * attempt)
-    }
-}
-
-# Build deterministic per-quarter key matching usda_cdl.R and gnatsgo_nrcs.R
-ls_make_unit_key <- function(quarters) {
-    if ("unit_key" %in% names(quarters)) return(as.character(quarters$unit_key))
-    key_cols <- c("GEOID", "PLSSID", "FRSTDIVID", "quarter_code")
-    if (all(key_cols %in% names(quarters))) {
-        return(paste(
-            quarters$GEOID, quarters$PLSSID, quarters$FRSTDIVID, quarters$quarter_code,
-            sep = "|"
-        ))
-    }
-    as.character(seq_len(nrow(quarters)))
-}
-
-# Atomic Parquet write (write temporary file, then rename)
-ls_write_parquet_atomic <- function(df, path) {
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    tmp <- paste0(path, ".tmp")
-    on.exit(if (file.exists(tmp)) unlink(tmp), add = TRUE)
-    write_parquet(df, tmp)
-    ok <- file.rename(tmp, path)
-    if (!ok) stop(sprintf("Failed to rename temporary Parquet '%s' -> '%s'", tmp, path))
-    invisible(path)
-}
-
-# Cache path for a single county x epoch Parquet
 landsat_cache_path <- function(cache_dir, geoid, epoch_key) {
     file.path(cache_dir, sprintf("%s_ls_%s.parquet", geoid, epoch_key))
-}
-
-# Convert a STAC GeoJSON Polygon/MultiPolygon geometry list into an sf sfg
-ls_geojson_to_sfg <- function(geom) {
-    if (is.null(geom) || is.null(geom$type) || is.null(geom$coordinates)) return(NULL)
-    ring_to_mat <- function(ring) {
-        if (is.matrix(ring)) return(ring[, 1:2, drop = FALSE])
-        m <- do.call(rbind, lapply(ring, function(pt) as.numeric(pt)[1:2]))
-        if (!all(m[1, ] == m[nrow(m), ])) m <- rbind(m, m[1, ])
-        m
-    }
-    if (identical(geom$type, "Polygon")) {
-        rings <- lapply(geom$coordinates, ring_to_mat)
-        return(st_polygon(rings))
-    }
-    if (identical(geom$type, "MultiPolygon")) {
-        polys <- lapply(geom$coordinates, function(poly) lapply(poly, ring_to_mat))
-        return(st_multipolygon(polys))
-    }
-    return(NULL)
-}
-
-# Greedy minimal set-cover of county geometry by WRS-2 path/row footprints (§7.2)
-ls_greedy_min_cover <- function(
-    geom_by_key,
-    county_geom_5070,
-    min_remaining_frac = 0.01,
-    overlap_bonus_frac = 0.25
-) {
-    keys <- names(geom_by_key)
-    if (length(keys) == 0L) return(character(0))
-
-    county_geom <- st_make_valid(st_union(county_geom_5070))
-    total_area <- as.numeric(st_area(county_geom))
-    if (is.na(total_area) || total_area <= 0) return(keys)
-
-    uncovered <- county_geom
-    selected <- character(0)
-    remaining <- keys
-
-    while (length(remaining) > 0L) {
-        rem_area <- as.numeric(st_area(uncovered))
-        if (is.na(rem_area) || (rem_area / total_area) <= min_remaining_frac) break
-
-        gains <- vapply(remaining, function(k) {
-            inter <- suppressWarnings(st_intersection(geom_by_key[[k]], uncovered))
-            if (length(inter) == 0L) return(0.0)
-            sum(as.numeric(st_area(inter)))
-        }, numeric(1))
-
-        best_i <- which.max(gains)
-        if (length(best_i) == 0L || gains[best_i] <= 1e-6 * total_area) break
-
-        best_k <- remaining[best_i]
-        selected <- c(selected, best_k)
-        remaining <- remaining[-best_i]
-        diff_g <- suppressWarnings(st_difference(uncovered, geom_by_key[[best_k]]))
-        if (length(diff_g) == 0L) break
-        uncovered <- st_make_valid(st_union(diff_g))
-    }
-
-    # Append any additional path/row covering >= 25% of county for revisit density
-    for (k in remaining) {
-        inter <- suppressWarnings(st_intersection(geom_by_key[[k]], county_geom))
-        cov_frac <- if (length(inter) == 0L) 0.0 else sum(as.numeric(st_area(inter))) / total_area
-        if (cov_frac >= overlap_bonus_frac) {
-            selected <- c(selected, k)
-        }
-    }
-    return(selected)
-}
-
-# Build N_q x 9 stencil index matrix plus N_q x 3 low_idx / high_idx elevation matrices (§7.3)
-ls_build_stencil_index <- function(grid_points, n_q) {
-    n_pts <- nrow(grid_points)
-    slot_mat <- matrix(NA_integer_, nrow = n_q, ncol = 9L)
-    low_mat  <- matrix(NA_integer_, nrow = n_q, ncol = 3L)
-    high_mat <- matrix(NA_integer_, nrow = n_q, ncol = 3L)
-    if (n_pts == 0L || n_q == 0L) {
-        return(list(slot_mat = slot_mat, low_mat = low_mat, high_mat = high_mat))
-    }
-
-    q_idx <- as.integer(grid_points$qtr_idx)
-    elev <- as.numeric(grid_points$pt_rel_elev)
-    elev[!is.finite(elev)] <- 0.0
-
-    pts_by_q <- split(seq_len(n_pts), q_idx)
-    for (q_str in names(pts_by_q)) {
-        q <- as.integer(q_str)
-        p_rows <- pts_by_q[[q_str]]
-        ord <- order(elev[p_rows], p_rows)
-        p_ord <- p_rows[ord]
-        m <- length(p_ord)
-
-        m_use <- min(m, 9L)
-        slot_mat[q, seq_len(m_use)] <- p_ord[seq_len(m_use)]
-
-        # Bottom third vs top third (exact 1:3 vs 7:9 when m == 9)
-        k_lh <- min(3L, floor(m / 2L))
-        if (k_lh >= 1L) {
-            low_mat[q, seq_len(k_lh)]  <- p_ord[seq_len(k_lh)]
-            high_mat[q, seq_len(k_lh)] <- p_ord[(m - k_lh + 1L):m]
-        }
-    }
-    list(slot_mat = slot_mat, low_mat = low_mat, high_mat = high_mat)
-}
-
-# Fast vectorized row median for an N x 3 matrix with NA handling
-ls_row_median3 <- function(mat3) {
-    a <- mat3[, 1L]; b <- mat3[, 2L]; c <- mat3[, 3L]
-    fa <- is.finite(a); fb <- is.finite(b); fc <- is.finite(c)
-    cnt <- fa + fb + fc
-    out <- rep(NA_real_, nrow(mat3))
-
-    i3 <- which(cnt == 3L)
-    if (length(i3) > 0L) {
-        a3 <- a[i3]; b3 <- b[i3]; c3 <- c[i3]
-        out[i3] <- a3 + b3 + c3 - pmin(a3, b3, c3) - pmax(a3, b3, c3)
-    }
-    i2 <- which(cnt == 2L)
-    if (length(i2) > 0L) {
-        s2 <- ifelse(fa[i2], a[i2], 0) + ifelse(fb[i2], b[i2], 0) + ifelse(fc[i2], c[i2], 0)
-        out[i2] <- 0.5 * s2
-    }
-    i1 <- which(cnt == 1L)
-    if (length(i1) > 0L) {
-        out[i1] <- ifelse(fa[i1], a[i1], ifelse(fb[i1], b[i1], c[i1]))
-    }
-    out
-}
-
-# Row median for an N x 9 matrix (skips all-NA rows for speed)
-ls_row_median9 <- function(mat9) {
-    out <- rep(NA_real_, nrow(mat9))
-    has_any <- rowSums(is.finite(mat9)) > 0L
-    if (!any(has_any)) return(out)
-    sub_m <- mat9[has_any, , drop = FALSE]
-    out[has_any] <- apply(sub_m, 1L, median, na.rm = TRUE)
-    out
 }
 
 # Query and select budgeted Landsat C2 L2 scenes for one county and one epoch (§7.4)
@@ -262,12 +75,11 @@ query_landsat_epoch_items <- function(
     bbox_vec <- as.numeric(bbox_4326[c("xmin", "ymin", "xmax", "ymax")])
     plats <- ep$platforms
 
-    # Year-by-year STAC query (prevents dense years from crowding out earlier years)
     all_feats <- list()
     for (yr in ep$years) {
         dt_range <- sprintf("%d-04-01/%d-08-31", yr, yr)
-        col <- ls_with_retries(function(attempt) {
-            stac(LANDSAT_STAC_URL) |>
+        col <- with_retries(function(attempt) {
+            stac(PC_STAC_URL) |>
                 stac_search(
                     collections = LANDSAT_COLLECTION,
                     bbox        = bbox_vec,
@@ -286,7 +98,6 @@ query_landsat_epoch_items <- function(
 
     if (length(all_feats) == 0L) return(list(spring = list(), summer = list()))
 
-    # Deduplicate by STAC item ID and filter for required bands
     ids <- vapply(all_feats, function(f) f$id, character(1))
     all_feats <- all_feats[!duplicated(ids)]
 
@@ -297,7 +108,6 @@ query_landsat_epoch_items <- function(
     }, all_feats)
     if (length(valid_feats) == 0L) return(list(spring = list(), summer = list()))
 
-    # Group by WRS-2 (path, row) and build unioned footprints in EPSG:5070
     pr_keys <- vapply(valid_feats, function(f) {
         p <- f$properties[["landsat:wrs_path"]]
         r <- f$properties[["landsat:wrs_row"]]
@@ -306,17 +116,19 @@ query_landsat_epoch_items <- function(
     }, character(1))
 
     unique_prs <- setdiff(unique(pr_keys), "UNK")
+    if (length(unique_prs) == 0L) return(list(spring = list(), summer = list()))
+
     geom_by_pr <- list()
     for (pr in unique_prs) {
         idx <- which(pr_keys == pr)
-        sfgs <- Filter(Negate(is.null), lapply(valid_feats[idx], function(f) ls_geojson_to_sfg(f$geometry)))
+        sfgs <- Filter(Negate(is.null), lapply(valid_feats[idx], function(f) geojson_to_sfg(f$geometry)))
         if (length(sfgs) > 0L) {
             sfc_5070 <- st_transform(st_sfc(sfgs, crs = 4326), 5070)
             geom_by_pr[[pr]] <- st_make_valid(st_union(sfc_5070))
         }
     }
 
-    keep_prs <- ls_greedy_min_cover(
+    keep_prs <- greedy_min_cover(
         geom_by_pr,
         county_geom_5070,
         min_remaining_frac = 0.01,
@@ -324,6 +136,7 @@ query_landsat_epoch_items <- function(
     )
     if (length(keep_prs) == 0L) keep_prs <- unique_prs
     n_pr <- length(keep_prs)
+    if (n_pr == 0L) return(list(spring = list(), summer = list()))
 
     # Per-path/row seasonal budgets (§7.4 #2)
     eff_spr <- max(4L, as.integer(ceiling(10 / n_pr)))
@@ -334,7 +147,7 @@ query_landsat_epoch_items <- function(
     lookup_w <- function(date_iso) {
         if (is.null(w_wt_by_date) || !(date_iso %in% names(w_wt_by_date))) return(0.0)
         w <- as.numeric(w_wt_by_date[[date_iso]])
-        if (!is.finite(w) || w < 0) 0.0 else w
+        if (length(w) != 1L || !is.finite(w) || w < 0) 0.0 else w
     }
 
     spr_selected <- list()
@@ -347,8 +160,8 @@ query_landsat_epoch_items <- function(
         meta <- lapply(pr_feats, function(f) {
             dt_str <- substr(f$properties$datetime, 1L, 10L)
             doy <- as.integer(strftime(as.Date(dt_str), format = "%j"))
-            cc <- as.numeric(f$properties[["eo:cloud_cover"]])
-            if (!is.finite(cc)) cc <- 100.0
+            cc <- suppressWarnings(as.numeric(f$properties[["eo:cloud_cover"]]))
+            if (length(cc) != 1L || !is.finite(cc)) cc <- 100.0
             plat <- tolower(as.character(f$properties$platform))
             w <- lookup_w(dt_str)
             rank_key <- cc + (if (identical(plat, "landsat-7")) 18.0 else 0.0) - 0.5 * min(w, 12.0)
@@ -395,42 +208,6 @@ query_landsat_epoch_items <- function(
     list(spring = spr_selected, summer = sum_selected)
 }
 
-# Read a single band COG at OVERVIEW_LEVEL=1 cropped tightly around in-tile points
-ls_sample_band <- function(href, pts_5070, pts_crs_cache, overview_level = 1L) {
-    open_opts <- paste0("OVERVIEW_LEVEL=", as.integer(overview_level))
-    r <- rast(href, opts = open_opts, vsi = TRUE)
-    key <- crs(r)
-    if (is.null(pts_crs_cache[[key]])) {
-        pts_sf <- st_as_sf(
-            data.frame(x = pts_5070[, 1L], y = pts_5070[, 2L]),
-            coords = c("x", "y"),
-            crs = 5070
-        )
-        pts_crs_cache[[key]] <- st_coordinates(st_transform(pts_sf, crs(r)))
-    }
-    pts_mat <- pts_crs_cache[[key]]
-    e <- ext(r)
-    in_tile <- which(
-        pts_mat[, 1L] >= e$xmin & pts_mat[, 1L] <= e$xmax &
-        pts_mat[, 2L] >= e$ymin & pts_mat[, 2L] <= e$ymax
-    )
-    vals <- rep(NA_real_, nrow(pts_5070))
-    if (length(in_tile) == 0L) {
-        return(list(vals = vals, cache = pts_crs_cache, in_tile = integer(0)))
-    }
-
-    pad <- max(res(r))
-    win_ext <- ext(
-        max(e$xmin, min(pts_mat[in_tile, 1L]) - pad),
-        min(e$xmax, max(pts_mat[in_tile, 1L]) + pad),
-        max(e$ymin, min(pts_mat[in_tile, 2L]) - pad),
-        min(e$ymax, max(pts_mat[in_tile, 2L]) + pad)
-    )
-    r_win <- crop(r, win_ext)
-    vals[in_tile] <- as.numeric(terra::extract(r_win, pts_mat[in_tile, , drop = FALSE])[[1]])
-    list(vals = vals, cache = pts_crs_cache, in_tile = in_tile)
-}
-
 # Extract all 16 Landsat features for one county and one epoch (§7.4)
 extract_landsat_epoch <- function(
     quarters,
@@ -445,10 +222,9 @@ extract_landsat_epoch <- function(
     n_q <- nrow(quarters)
     n_pts <- nrow(grid_points)
 
-    # Exact 16 dyn_landsat feature columns + coverage flag
     make_empty_df <- function() {
         data.frame(
-            unit_key              = ls_make_unit_key(quarters),
+            unit_key              = make_unit_key(quarters),
             GEOID                 = if ("GEOID" %in% names(quarters)) as.character(quarters$GEOID) else rep(NA_character_, n_q),
             epoch                 = rep(as.character(epoch_key), n_q),
             ls_spr_lst            = rep(NA_real_, n_q),
@@ -472,16 +248,12 @@ extract_landsat_epoch <- function(
         )
     }
 
-    if (n_q == 0L || n_pts == 0L) return(list(df = make_empty_df(), scenes_used = 0L))
-
-    if (all(c("x", "y") %in% names(grid_points)) &&
-        (!inherits(grid_points, "sf") || identical(st_crs(grid_points)$epsg, 5070L))) {
-        pts_5070 <- cbind(as.numeric(grid_points$x), as.numeric(grid_points$y))
-    } else {
-        pts_5070 <- st_coordinates(st_transform(grid_points, 5070))
+    if (n_q == 0L || n_pts == 0L || is.null(county_geom_5070)) {
+        return(list(df = make_empty_df(), scenes_used = 0L))
     }
 
-    stencil <- ls_build_stencil_index(grid_points, n_q)
+    pts_5070 <- extract_pts_5070(grid_points)
+    stencil <- build_stencil_elev_index(grid_points, n_q)
     sel <- query_landsat_epoch_items(
         county_geom_5070 = county_geom_5070,
         epoch_key        = epoch_key,
@@ -490,7 +262,6 @@ extract_landsat_epoch <- function(
         verbose          = verbose
     )
 
-    # Accumulators per season (unweighted + Hooghoudt-weighted)
     metrics <- c("lst_k", "ndvi", "str_idx", "low_high_lst", "low_high_ndvi")
     init_acc <- function() {
         acc <- list()
@@ -510,12 +281,11 @@ extract_landsat_epoch <- function(
         acc <- init_acc()
         if (length(scene_list) == 0L) return(acc)
 
-        # Sign all selected items for this season in one STAC sign call
         col_stub <- structure(
             list(type = "FeatureCollection", features = lapply(scene_list, `[[`, "feature")),
             class = c("doc_items", "rstac_doc", "list")
         )
-        signed <- ls_with_retries(
+        signed <- with_retries(
             function(attempt) items_sign(col_stub, sign_fn = sign_planetary_computer()),
             attempts = 3L,
             base_delay = 2.0
@@ -524,7 +294,7 @@ extract_landsat_epoch <- function(
 
         for (i in seq_along(scene_list)) {
             if ((proc.time()[["elapsed"]] - signed_at) > 420) {
-                signed <- ls_with_retries(
+                signed <- with_retries(
                     function(attempt) items_sign(col_stub, sign_fn = sign_planetary_computer()),
                     attempts = 3L,
                     base_delay = 2.0
@@ -532,7 +302,7 @@ extract_landsat_epoch <- function(
                 signed_at <- proc.time()[["elapsed"]]
             }
 
-            scene_vals <- tryCatch(ls_with_retries(function(attempt) {
+            scene_vals <- tryCatch(with_retries(function(attempt) {
                 if (attempt > 1L) {
                     signed <<- items_sign(col_stub, sign_fn = sign_planetary_computer())
                     signed_at <<- proc.time()[["elapsed"]]
@@ -541,20 +311,20 @@ extract_landsat_epoch <- function(
                 lwir_key <- if ("lwir11" %in% names(feat$assets)) "lwir11" else "lwir"
 
                 # 1. Sample QA_PIXEL and apply strict clear-land bitmask (191)
-                qa_res <- ls_sample_band(feat$assets$qa_pixel$href, pts_5070, pts_crs_cache, overview_level)
+                qa_res <- sample_cog_band(feat$assets$qa_pixel$href, pts_5070, pts_crs_cache, overview_level)
                 pts_crs_cache <<- qa_res$cache
                 qa <- qa_res$vals
                 clr <- is.finite(qa) & (bitwAnd(as.integer(qa), LANDSAT_QA_MASK) == 0L)
                 if (sum(clr) < 20L) return(NULL)
 
-                # 2. Sample optical + thermal bands
-                red_res  <- ls_sample_band(feat$assets$red$href, pts_5070, pts_crs_cache, overview_level)
+                # 2. Sample optical + thermal bands strictly on clear pixels (`mask = clr`)
+                red_res  <- sample_cog_band(feat$assets$red$href, pts_5070, pts_crs_cache, overview_level, mask = clr)
                 pts_crs_cache <<- red_res$cache
-                nir_res  <- ls_sample_band(feat$assets$nir08$href, pts_5070, pts_crs_cache, overview_level)
+                nir_res  <- sample_cog_band(feat$assets$nir08$href, pts_5070, pts_crs_cache, overview_level, mask = clr)
                 pts_crs_cache <<- nir_res$cache
-                swir_res <- ls_sample_band(feat$assets$swir22$href, pts_5070, pts_crs_cache, overview_level)
+                swir_res <- sample_cog_band(feat$assets$swir22$href, pts_5070, pts_crs_cache, overview_level, mask = clr)
                 pts_crs_cache <<- swir_res$cache
-                lwir_res <- ls_sample_band(feat$assets[[lwir_key]]$href, pts_5070, pts_crs_cache, overview_level)
+                lwir_res <- sample_cog_band(feat$assets[[lwir_key]]$href, pts_5070, pts_crs_cache, overview_level, mask = clr)
                 pts_crs_cache <<- lwir_res$cache
 
                 # 3. USGS Collection 2 Level-2 radiometric scaling (§7.4 #3)
@@ -578,19 +348,14 @@ extract_landsat_epoch <- function(
             if (is.null(scene_vals)) next
             scenes_used <<- scenes_used + 1L
 
-            # Aggregate stencil vectors to quarter medians and low-minus-high contrasts
-            m_lst  <- matrix(scene_vals$lst_k[stencil$slot_mat], nrow = n_q, ncol = 9L)
-            m_ndvi <- matrix(scene_vals$ndvi[stencil$slot_mat],  nrow = n_q, ncol = 9L)
-            m_str  <- matrix(scene_vals$str_idx[stencil$slot_mat], nrow = n_q, ncol = 9L)
-
             q_vals <- list(
-                lst_k         = ls_row_median9(m_lst),
-                ndvi          = ls_row_median9(m_ndvi),
-                str_idx       = ls_row_median9(m_str),
-                low_high_lst  = ls_row_median3(matrix(scene_vals$lst_k[stencil$low_mat], nrow = n_q, ncol = 3L)) -
-                                ls_row_median3(matrix(scene_vals$lst_k[stencil$high_mat], nrow = n_q, ncol = 3L)),
-                low_high_ndvi = ls_row_median3(matrix(scene_vals$ndvi[stencil$low_mat], nrow = n_q, ncol = 3L)) -
-                                ls_row_median3(matrix(scene_vals$ndvi[stencil$high_mat], nrow = n_q, ncol = 3L))
+                lst_k         = row_median9(matrix(scene_vals$lst_k[stencil$slot_mat], nrow = n_q, ncol = 9L)),
+                ndvi          = row_median9(matrix(scene_vals$ndvi[stencil$slot_mat],  nrow = n_q, ncol = 9L)),
+                str_idx       = row_median9(matrix(scene_vals$str_idx[stencil$slot_mat], nrow = n_q, ncol = 9L)),
+                low_high_lst  = row_median3(matrix(scene_vals$lst_k[stencil$low_mat], nrow = n_q, ncol = 3L)) -
+                                row_median3(matrix(scene_vals$lst_k[stencil$high_mat], nrow = n_q, ncol = 3L)),
+                low_high_ndvi = row_median3(matrix(scene_vals$ndvi[stencil$low_mat], nrow = n_q, ncol = 3L)) -
+                                row_median3(matrix(scene_vals$ndvi[stencil$high_mat], nrow = n_q, ncol = 3L))
             )
 
             wt <- scene_list[[i]]$w_wt + 1e-4
@@ -621,14 +386,12 @@ extract_landsat_epoch <- function(
     }
 
     df <- make_empty_df()
-    # 6 unweighted features
-    df$ls_spr_lst     <- u_mean(acc_spr, "lst_k")
-    df$ls_spr_str     <- u_mean(acc_spr, "str_idx")
-    df$ls_spr_lh_lst  <- u_mean(acc_spr, "low_high_lst")
-    df$ls_sum_ndvi    <- u_mean(acc_sum, "ndvi")
-    df$ls_sum_lst     <- u_mean(acc_sum, "lst_k")
-    df$ls_sum_lh_ndvi <- u_mean(acc_sum, "low_high_ndvi")
-    # 10 Hooghoudt-weighted features
+    df$ls_spr_lst            <- u_mean(acc_spr, "lst_k")
+    df$ls_spr_str            <- u_mean(acc_spr, "str_idx")
+    df$ls_spr_lh_lst         <- u_mean(acc_spr, "low_high_lst")
+    df$ls_sum_ndvi           <- u_mean(acc_sum, "ndvi")
+    df$ls_sum_lst            <- u_mean(acc_sum, "lst_k")
+    df$ls_sum_lh_ndvi        <- u_mean(acc_sum, "low_high_ndvi")
     df$lsw_spr_lst_k         <- w_mean(acc_spr, "lst_k")
     df$lsw_spr_ndvi          <- w_mean(acc_spr, "ndvi")
     df$lsw_spr_str_idx       <- w_mean(acc_spr, "str_idx")
@@ -648,7 +411,8 @@ extract_landsat_epoch <- function(
 load_landsat_cache <- function(
     cache_dir = "data/landsat/counties",
     geoids = NULL,
-    epochs = names(LANDSAT_EPOCHS)
+    epochs = names(LANDSAT_EPOCHS),
+    strict = FALSE
 ) {
     if (!dir.exists(cache_dir)) {
         stop(sprintf("Landsat cache directory does not exist: '%s'", cache_dir))
@@ -662,31 +426,34 @@ load_landsat_cache <- function(
     }
     geoids <- unique(as.character(geoids))
 
-    dfs <- list()
+    dfs <- vector("list", length(geoids) * length(epochs))
+    slot <- 0L
+    n_missing <- 0L
     for (g in geoids) {
         for (ek in epochs) {
             p <- landsat_cache_path(cache_dir, g, ek)
             if (file.exists(p)) {
-                dfs[[length(dfs) + 1L]] <- as.data.frame(read_parquet(p))
+                slot <- slot + 1L
+                dfs[[slot]] <- as.data.frame(read_parquet(p))
+            } else {
+                n_missing <- n_missing + 1L
+                if (isTRUE(strict)) {
+                    stop(sprintf("Missing Landsat cache Parquet for GEOID '%s' epoch '%s': '%s'", g, ek, p))
+                }
             }
         }
     }
-    if (length(dfs) == 0L) return(data.frame())
-    out <- as.data.frame(dplyr::bind_rows(dfs))
+    if (n_missing > 0L) {
+        warning(sprintf("load_landsat_cache(): skipped %d missing county-epoch Parquet(s).", n_missing))
+    }
+    if (slot == 0L) return(data.frame())
+    out <- as.data.frame(dplyr::bind_rows(dfs[seq_len(slot)]))
     rownames(out) <- NULL
     return(out)
 }
 
 # Extract multi-epoch Landsat C2 L2 features across counties with atomic
 # per-county x per-epoch Parquet caching.
-# - quarters: sf or data.frame of CDL-filtered quarters (must include `GEOID`)
-# - grid_points: sf or data.frame of stencil points (`qtr_idx`, `x`, `y`, `pt_rel_elev`)
-# - w_wt_by_county: named list (`GEOID -> named numeric vector YYYY-MM-DD -> w_wt`)
-#   or a single named numeric vector when running a single county
-# - counties_geom: optional sf of county polygons (EPSG:5070) with `GEOID` for
-#   exact greedy path/row set-cover; falls back to convex hull of county points
-# - allow_unweighted / allow_missing_elev: FALSE by default to prevent
-#   accidentally caching incomplete features before Daymet & 3DEP are ready
 extract_landsat_features <- function(
     quarters,
     grid_points,
@@ -718,7 +485,7 @@ extract_landsat_features <- function(
             ))
         }
         warning("`grid_points$pt_rel_elev` missing; filling 0.0 (low_high_* contrasts will be arbitrary).")
-        grid_points$pt_rel_elev <- 0.0
+        grid_points$pt_rel_elev <- rep(0.0, nrow(grid_points))
     }
     if (is.null(w_wt_by_county) && !isTRUE(allow_unweighted)) {
         stop(paste(
@@ -733,7 +500,11 @@ extract_landsat_features <- function(
     geoids <- unique(as.character(quarters$GEOID))
     n_geoids <- length(geoids)
     q_rows_by_g <- split(seq_len(nrow(quarters)), as.character(quarters$GEOID))
-    pt_rows_by_g <- split(seq_len(nrow(grid_points)), as.character(quarters$GEOID[grid_points$qtr_idx]))
+    pt_rows_by_g <- if (nrow(grid_points) > 0L) {
+        split(seq_len(nrow(grid_points)), as.character(quarters$GEOID[grid_points$qtr_idx]))
+    } else {
+        list()
+    }
 
     if (isTRUE(verbose)) {
         message(sprintf(
@@ -743,7 +514,8 @@ extract_landsat_features <- function(
         ))
     }
 
-    all_dfs <- list()
+    all_dfs <- vector("list", n_geoids * length(epochs))
+    out_slot <- 0L
     n_cached <- 0L
     n_queried <- 0L
     total_scenes <- 0L
@@ -753,39 +525,13 @@ extract_landsat_features <- function(
         q_rows <- q_rows_by_g[[g]]
         pt_rows <- pt_rows_by_g[[g]]
         q_sub <- quarters[q_rows, ]
-        sub_keys <- ls_make_unit_key(q_sub)
+        sub_keys <- make_unit_key(q_sub)
 
-        if (is.null(pt_rows) || length(pt_rows) == 0L) {
-            p_sub <- grid_points[0, ]
-        } else {
-            p_sub <- grid_points[pt_rows, ]
-            p_sub$qtr_idx <- match(p_sub$qtr_idx, q_rows)
-        }
-
-        # Resolve county footprint in EPSG:5070 for greedy path/row cover
+        # Defer p_sub and county_geom prep until an epoch actually misses cache
+        p_sub <- NULL
         county_geom <- NULL
-        if (!is.null(counties_geom) && "GEOID" %in% names(counties_geom)) {
-            cg <- counties_geom[as.character(counties_geom$GEOID) == g, ]
-            if (nrow(cg) > 0L) county_geom <- st_transform(st_geometry(cg), 5070)
-        }
-        if (is.null(county_geom)) {
-            if (inherits(q_sub, "sf")) {
-                county_geom <- st_as_sfc(st_bbox(st_transform(q_sub, 5070)))
-            } else {
-                county_geom <- st_as_sfc(st_bbox(
-                    c(xmin = min(p_sub$x), ymin = min(p_sub$y), xmax = max(p_sub$x), ymax = max(p_sub$y)),
-                    crs = 5070
-                ))
-            }
-        }
-
-        # Resolve Hooghoudt weight vector for this county
         w_vec <- NULL
-        if (is.list(w_wt_by_county)) {
-            w_vec <- w_wt_by_county[[g]]
-        } else if (is.numeric(w_wt_by_county)) {
-            w_vec <- w_wt_by_county
-        }
+        prep_done <- FALSE
 
         for (ek in epochs) {
             cpath <- if (!is.null(cache_dir)) landsat_cache_path(cache_dir, g, ek) else NULL
@@ -806,6 +552,42 @@ extract_landsat_features <- function(
                     message(sprintf("[Landsat %d/%d] GEOID %s epoch %s: loaded from cache", k, n_geoids, g, ek))
                 }
             } else {
+                if (!prep_done) {
+                    if (is.null(pt_rows) || length(pt_rows) == 0L) {
+                        p_sub <- grid_points[0, ]
+                    } else {
+                        p_sub <- grid_points[pt_rows, ]
+                        p_sub$qtr_idx <- match(p_sub$qtr_idx, q_rows)
+                    }
+
+                    if (!is.null(counties_geom) && "GEOID" %in% names(counties_geom)) {
+                        cg <- counties_geom[as.character(counties_geom$GEOID) == g, ]
+                        if (nrow(cg) > 0L) county_geom <- st_transform(st_geometry(cg), 5070)
+                    }
+                    if (is.null(county_geom)) {
+                        if (inherits(q_sub, "sf") && nrow(q_sub) > 0L) {
+                            county_geom <- st_as_sfc(st_bbox(st_transform(q_sub, 5070)))
+                        } else if (nrow(p_sub) > 0L) {
+                            pts_g <- extract_pts_5070(p_sub)
+                            b_sf <- bbox_sf_5070_from_pts(pts_g)
+                            if (!is.null(b_sf)) county_geom <- st_as_sfc(st_bbox(b_sf))
+                        }
+                    }
+
+                    if (is.list(w_wt_by_county)) {
+                        w_vec <- w_wt_by_county[[g]]
+                    } else if (is.numeric(w_wt_by_county)) {
+                        w_vec <- w_wt_by_county
+                    }
+                    if (is.null(w_vec) && !isTRUE(allow_unweighted)) {
+                        stop(sprintf(
+                            "Missing Hooghoudt weights for GEOID '%s' in `w_wt_by_county` (set allow_unweighted = TRUE to bypass).",
+                            g
+                        ))
+                    }
+                    prep_done <- TRUE
+                }
+
                 t_ep <- proc.time()[["elapsed"]]
                 res_ep <- extract_landsat_epoch(
                     quarters         = q_sub,
@@ -822,7 +604,7 @@ extract_landsat_features <- function(
                 n_queried <- n_queried + 1L
 
                 if (!is.null(cpath)) {
-                    ls_write_parquet_atomic(ep_df, cpath)
+                    write_parquet_atomic(ep_df, cpath)
                 }
                 if (isTRUE(verbose)) {
                     cov_pct <- if (nrow(ep_df) > 0L) 100 * mean(ep_df$has_ls) else 0
@@ -834,11 +616,12 @@ extract_landsat_features <- function(
                     ))
                 }
             }
-            all_dfs[[length(all_dfs) + 1L]] <- ep_df
+            out_slot <- out_slot + 1L
+            all_dfs[[out_slot]] <- ep_df
         }
     }
 
-    features_df <- if (length(all_dfs) > 0L) as.data.frame(dplyr::bind_rows(all_dfs)) else data.frame()
+    features_df <- if (out_slot > 0L) as.data.frame(dplyr::bind_rows(all_dfs[seq_len(out_slot)])) else data.frame()
     rownames(features_df) <- NULL
     elapsed_sec <- proc.time()[["elapsed"]] - t_start
 

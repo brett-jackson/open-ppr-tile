@@ -1,5 +1,6 @@
 source("src/usda_cdl.R")
 source("src/gnatsgo_nrcs.R")
+source("src/daymet.R")
 # Check available cache/files
 counties_5070 <- st_read("data/counties_5070.geojson", quiet = TRUE)
 cached_geoids <- sub("_quarters\\.parquet$", "", list.files("data/cdl/counties", pattern = "_quarters\\.parquet$"))
@@ -44,9 +45,20 @@ if (all(counties_5070$GEOID %in% cached_geoids)) {
     grid_points  <- cdl_filtered$grid_points
     print("Cropland filtering complete.")
 }
-
+### CDL Dependent Steps ###
+# Load soils data
 print("Loading soils data.")
 soils_res <- attach_gnatsgo_soils(quarters, grid_points)
 print("Soil data loaded.")
 quarters <- soils_res$quarters
 grid_points <- soils_res$grid_points
+# Load Daymet precip data
+print("Loading Daymet precip data.")
+daymet_res <- fetch_daymet_counties(quarters)
+print("Daymet precip data loaded.")
+# Load 3DEP data
+print("Loading 3DEP data.")
+terrain_res <- attach_3dep_terrain(quarters, grid_points)
+print("3DEP data loaded.")
+quarters    <- terrain_res$quarters
+grid_points <- terrain_res$grid_points

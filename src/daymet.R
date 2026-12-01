@@ -15,36 +15,22 @@
 #    atomically to `<cache_dir>/<GEOID>_1995_2024.parquet` and reloads from
 #    disk on subsequent runs so Daymet is never re-downloaded unnecessarily.
 
-library(sf)
+if (!exists("PPR_UTILS_LOADED", mode = "logical")) {
+    .ofile <- NULL
+    for (.fr in rev(sys.frames())) {
+        if (!is.null(.fr$ofile)) { .ofile <- .fr$ofile; break }
+    }
+    .utils_candidates <- c(if (!is.null(.ofile)) file.path(dirname(.ofile), "utils.R"), "src/utils.R", "utils.R")
+    .utils_hit <- .utils_candidates[nzchar(.utils_candidates) & file.exists(.utils_candidates)][1]
+    if (is.na(.utils_hit)) stop("Could not locate 'src/utils.R'; run from repository root or source 'src/utils.R' first.")
+    source(.utils_hit)
+    rm(.ofile, .fr, .utils_candidates, .utils_hit)
+}
+
 library(httr2)
-library(arrow)
 
 DAYMET_API_URL <- "https://daymet.ornl.gov/single-pixel/api/data"
 DAYMET_YEARS_DEFAULT <- 1995L:2024L
-
-# Generic retry helper with linear backoff
-dm_with_retries <- function(fn, attempts = 4L, base_delay = 3.0) {
-    for (attempt in seq_len(attempts)) {
-        res <- tryCatch(
-            list(ok = TRUE, value = fn(attempt)),
-            error = function(e) list(ok = FALSE, err = e)
-        )
-        if (res$ok) return(res$value)
-        if (attempt == attempts) stop(res$err)
-        Sys.sleep(base_delay * attempt)
-    }
-}
-
-# Atomic Parquet write (write temporary file, then rename)
-dm_write_parquet_atomic <- function(df, path) {
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    tmp <- paste0(path, ".tmp")
-    on.exit(if (file.exists(tmp)) unlink(tmp), add = TRUE)
-    write_parquet(df, tmp)
-    ok <- file.rename(tmp, path)
-    if (!ok) stop(sprintf("Failed to rename temporary Parquet '%s' -> '%s'", tmp, path))
-    invisible(path)
-}
 
 # Cache path for a single county GEOID
 daymet_cache_path <- function(cache_dir, geoid, years = DAYMET_YEARS_DEFAULT) {
@@ -58,48 +44,45 @@ compute_county_centroids_4326 <- function(geom_df) {
     if (!"GEOID" %in% names(geom_df)) {
         stop("Input must contain a `GEOID` column to compute county centroids.")
     }
-    geoids <- unique(as.character(geom_df$GEOID))
+    empty_out <- data.frame(
+        GEOID = character(0),
+        lon   = numeric(0),
+        lat   = numeric(0),
+        stringsAsFactors = FALSE
+    )
+    if (nrow(geom_df) == 0L) return(empty_out)
 
-    # Fast path if cx/cy (EPSG:5070) columns are already present (e.g. from load_cdl_cache)
+    g_vec <- as.character(geom_df$GEOID)
+    valid_g <- !is.na(g_vec) & nzchar(g_vec)
+    if (!any(valid_g)) return(empty_out)
+
+    geom_df <- geom_df[valid_g, , drop = FALSE]
+    g_vec <- g_vec[valid_g]
+    geoids <- unique(g_vec)
+
     if (all(c("cx", "cy") %in% names(geom_df))) {
-        g_vec <- as.character(geom_df$GEOID)
         cx_m <- tapply(as.numeric(geom_df$cx), g_vec, mean, na.rm = TRUE)
         cy_m <- tapply(as.numeric(geom_df$cy), g_vec, mean, na.rm = TRUE)
-        pts_5070 <- st_as_sf(
-            data.frame(
-                GEOID = geoids,
-                cx    = as.numeric(cx_m[geoids]),
-                cy    = as.numeric(cy_m[geoids]),
-                stringsAsFactors = FALSE
-            ),
-            coords = c("cx", "cy"),
-            crs = 5070
-        )
-        ll <- st_coordinates(st_transform(pts_5070, 4326))
-        return(data.frame(
-            GEOID = geoids,
-            lon   = as.numeric(ll[, "X"]),
-            lat   = as.numeric(ll[, "Y"]),
-            stringsAsFactors = FALSE
-        ))
+    } else {
+        if (!inherits(geom_df, "sf")) {
+            stop("Input must be an `sf` object or contain `cx`/`cy` EPSG:5070 coordinates.")
+        }
+        g_5070 <- st_transform(st_geometry(geom_df), 5070)
+        xy <- st_coordinates(st_point_on_surface(g_5070))
+        cx_m <- tapply(xy[, "X"], g_vec, mean, na.rm = TRUE)
+        cy_m <- tapply(xy[, "Y"], g_vec, mean, na.rm = TRUE)
     }
 
-    if (!inherits(geom_df, "sf")) {
-        stop("Input must be an `sf` object or contain `cx`/`cy` EPSG:5070 coordinates.")
-    }
-
-    # Compute point-on-surface per row in EPSG:5070, then average by GEOID
-    g_5070 <- st_transform(st_geometry(geom_df), 5070)
-    xy <- st_coordinates(st_point_on_surface(g_5070))
-    g_vec <- as.character(geom_df$GEOID)
-    cx_m <- tapply(xy[, "X"], g_vec, mean, na.rm = TRUE)
-    cy_m <- tapply(xy[, "Y"], g_vec, mean, na.rm = TRUE)
+    cx_vals <- as.numeric(cx_m[geoids])
+    cy_vals <- as.numeric(cy_m[geoids])
+    ok <- is.finite(cx_vals) & is.finite(cy_vals)
+    if (!any(ok)) return(empty_out)
 
     pts_5070 <- st_as_sf(
         data.frame(
-            GEOID = geoids,
-            cx    = as.numeric(cx_m[geoids]),
-            cy    = as.numeric(cy_m[geoids]),
+            GEOID = geoids[ok],
+            cx    = cx_vals[ok],
+            cy    = cy_vals[ok],
             stringsAsFactors = FALSE
         ),
         coords = c("cx", "cy"),
@@ -107,7 +90,7 @@ compute_county_centroids_4326 <- function(geom_df) {
     )
     ll <- st_coordinates(st_transform(pts_5070, 4326))
     data.frame(
-        GEOID = geoids,
+        GEOID = geoids[ok],
         lon   = as.numeric(ll[, "X"]),
         lat   = as.numeric(ll[, "Y"]),
         stringsAsFactors = FALSE
@@ -117,7 +100,7 @@ compute_county_centroids_4326 <- function(geom_df) {
 # Fetch 30-year Daymet v4 single-pixel CSV for one (lat, lon) coordinate
 fetch_daymet_point <- function(lat, lon, years = DAYMET_YEARS_DEFAULT, geoid = NA_character_) {
     yrs_str <- paste(as.integer(years), collapse = ",")
-    txt <- dm_with_retries(function(attempt) {
+    txt <- with_retries(function(attempt) {
         resp <- request(DAYMET_API_URL) |>
             req_url_query(
                 lat   = sprintf("%.6f", as.numeric(lat)),
@@ -175,12 +158,6 @@ fetch_daymet_point <- function(lat, lon, years = DAYMET_YEARS_DEFAULT, geoid = N
 }
 
 # Fetch and atomically cache Daymet v4 daily weather for all counties in `geom_df`
-# (`geom_df` can be CDL-filtered `quarters` OR `counties_5070` with `GEOID`)
-# Returns list(
-#   daymet    = <named list GEOID -> data.frame of daily prcp, tmax, tmin>,
-#   centroids = <data.frame of GEOID, lon, lat>,
-#   stats     = <counts & elapsed seconds>
-# )
 fetch_daymet_counties <- function(
     geom_df,
     years = DAYMET_YEARS_DEFAULT,
@@ -226,7 +203,7 @@ fetch_daymet_counties <- function(
                 years = years,
                 geoid = g
             )
-            if (!is.null(cpath)) dm_write_parquet_atomic(df_i, cpath)
+            if (!is.null(cpath)) write_parquet_atomic(df_i, cpath)
             daymet_list[[g]] <- df_i
             n_queried <- n_queried + 1L
             if (isTRUE(verbose)) {
@@ -258,7 +235,6 @@ fetch_daymet_counties <- function(
 }
 
 # Load cached per-county Daymet Parquets directly from disk
-# Returns named list (`GEOID -> data.frame`)
 load_daymet_cache <- function(
     cache_dir = "data/daymet/counties",
     geoids = NULL,

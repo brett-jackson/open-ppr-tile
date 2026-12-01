@@ -12,13 +12,13 @@
 #    descending by (w_wt(date) + 0.5) * (1 - cloud_cover / 100)) and summer
 #    (DOY > 181, ranked ascending by cloud_cover) scenes.
 # 4. Pixel SCL clear mask & PB >= 04.00 radiometric offset (~80 m footprint):
-#    Samples SCL, B11, B12 at OVERVIEW_LEVEL=1 (~80 m) and B04, B08 at
-#    OVERVIEW_LEVEL=2 (~80 m). Keeps strictly clear vegetation/bare-soil
-#    pixels (SCL in {4, 5}), subtracts ESA's +1000 BOA_ADD_OFFSET whenever
-#    s2:processing_baseline >= 4.0, and computes 14 Hooghoudt-weighted
-#    features (`s2w_{spr,sum}_{s2_str, s2_ndmi, s2_ndvi, s2_swir_ratio,
-#    s2_lh_str, s2_lh_ndmi, s2_lh_ndvi}`) using 3DEP `pt_rel_elev` for
-#    low-minus-high within-field contrasts.
+#    Samples SCL at OVERVIEW_LEVEL=1 (~80 m), keeps strictly clear
+#    vegetation/bare-soil pixels (SCL in {4, 5}), samples B04/B08 (OV2) and
+#    B11/B12 (OV1) strictly over clear pixels, subtracts ESA's +1000
+#    BOA_ADD_OFFSET whenever s2:processing_baseline >= 4.0, and computes 14
+#    Hooghoudt-weighted features (`s2w_{spr,sum}_{s2_str, s2_ndmi, s2_ndvi,
+#    s2_swir_ratio, s2_lh_str, s2_lh_ndmi, s2_lh_ndvi}`) using 3DEP
+#    `pt_rel_elev` for low-minus-high within-field contrasts.
 # 5. Atomic per-county x per-epoch Parquet caching: Writes
 #    `<cache_dir>/<GEOID>_s2_<epoch>.parquet` atomically so interrupted
 #    multi-county runs resume cleanly without re-downloading finished epochs.
@@ -27,12 +27,20 @@
 #   - `grid_points$pt_rel_elev` from 3DEP terrain (§4.3)
 #   - `w_wt_by_county` daily Hooghoudt weights from Daymet (§6.4)
 
-library(sf)
-library(rstac)
-library(terra)
-library(arrow)
+if (!exists("PPR_UTILS_LOADED", mode = "logical")) {
+    .ofile <- NULL
+    for (.fr in rev(sys.frames())) {
+        if (!is.null(.fr$ofile)) { .ofile <- .fr$ofile; break }
+    }
+    .utils_candidates <- c(if (!is.null(.ofile)) file.path(dirname(.ofile), "utils.R"), "src/utils.R", "utils.R")
+    .utils_hit <- .utils_candidates[nzchar(.utils_candidates) & file.exists(.utils_candidates)][1]
+    if (is.na(.utils_hit)) stop("Could not locate 'src/utils.R'; run from repository root or source 'src/utils.R' first.")
+    source(.utils_hit)
+    rm(.ofile, .fr, .utils_candidates, .utils_hit)
+}
 
-SENTINEL_STAC_URL <- "https://planetarycomputer.microsoft.com/api/stac/v1"
+library(rstac)
+
 SENTINEL_COLLECTION <- "sentinel-2-l2a"
 SENTINEL_CLEAR_SCL <- c(4L, 5L) # 4 = Vegetation, 5 = Not Vegetated / Bare Soil
 
@@ -41,193 +49,8 @@ SENTINEL_EPOCHS <- list(
     "2022" = list(years = 2022:2024)
 )
 
-# Configure GDAL HTTP/COG settings for reliable remote reads via /vsicurl/
-configure_sentinel_gdal_http <- function() {
-    Sys.setenv(
-        GDAL_DISABLE_READDIR_ON_OPEN       = "EMPTY_DIR",
-        CPL_VSIL_CURL_ALLOWED_EXTENSIONS   = ".tif,.tiff",
-        GDAL_HTTP_MULTIRANGE               = "YES",
-        GDAL_HTTP_MERGE_CONSECUTIVE_RANGES = "YES",
-        GDAL_HTTP_MAX_RETRY                = "4",
-        GDAL_HTTP_RETRY_DELAY              = "5",
-        GDAL_HTTP_CONNECTTIMEOUT           = "30",
-        GDAL_HTTP_TIMEOUT                  = "120",
-        GDAL_HTTP_LOW_SPEED_TIME           = "60",
-        GDAL_HTTP_LOW_SPEED_LIMIT          = "1000",
-        VSI_CACHE                          = "TRUE",
-        VSI_CACHE_SIZE                     = "64000000"
-    )
-}
-configure_sentinel_gdal_http()
-
-# Generic retry helper with linear backoff
-s2_with_retries <- function(fn, attempts = 3L, base_delay = 2.0) {
-    for (attempt in seq_len(attempts)) {
-        res <- tryCatch(
-            list(ok = TRUE, value = fn(attempt)),
-            error = function(e) list(ok = FALSE, err = e)
-        )
-        if (res$ok) return(res$value)
-        if (attempt == attempts) stop(res$err)
-        Sys.sleep(base_delay * attempt)
-    }
-}
-
-# Build deterministic per-quarter key matching usda_cdl.R and gnatsgo_nrcs.R
-s2_make_unit_key <- function(quarters) {
-    if ("unit_key" %in% names(quarters)) return(as.character(quarters$unit_key))
-    key_cols <- c("GEOID", "PLSSID", "FRSTDIVID", "quarter_code")
-    if (all(key_cols %in% names(quarters))) {
-        return(paste(
-            quarters$GEOID, quarters$PLSSID, quarters$FRSTDIVID, quarters$quarter_code,
-            sep = "|"
-        ))
-    }
-    as.character(seq_len(nrow(quarters)))
-}
-
-# Atomic Parquet write (write temporary file, then rename)
-s2_write_parquet_atomic <- function(df, path) {
-    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    tmp <- paste0(path, ".tmp")
-    on.exit(if (file.exists(tmp)) unlink(tmp), add = TRUE)
-    write_parquet(df, tmp)
-    ok <- file.rename(tmp, path)
-    if (!ok) stop(sprintf("Failed to rename temporary Parquet '%s' -> '%s'", tmp, path))
-    invisible(path)
-}
-
-# Cache path for a single county x epoch Parquet
 sentinel_cache_path <- function(cache_dir, geoid, epoch_key) {
     file.path(cache_dir, sprintf("%s_s2_%s.parquet", geoid, epoch_key))
-}
-
-# Convert a STAC GeoJSON Polygon/MultiPolygon geometry list into an sf sfg
-s2_geojson_to_sfg <- function(geom) {
-    if (is.null(geom) || is.null(geom$type) || is.null(geom$coordinates)) return(NULL)
-    ring_to_mat <- function(ring) {
-        if (is.matrix(ring)) return(ring[, 1:2, drop = FALSE])
-        m <- do.call(rbind, lapply(ring, function(pt) as.numeric(pt)[1:2]))
-        if (!all(m[1, ] == m[nrow(m), ])) m <- rbind(m, m[1, ])
-        m
-    }
-    if (identical(geom$type, "Polygon")) {
-        rings <- lapply(geom$coordinates, ring_to_mat)
-        return(st_polygon(rings))
-    }
-    if (identical(geom$type, "MultiPolygon")) {
-        polys <- lapply(geom$coordinates, function(poly) lapply(poly, ring_to_mat))
-        return(st_multipolygon(polys))
-    }
-    return(NULL)
-}
-
-# Greedy minimal set-cover of county geometry by Sentinel-2 MGRS tiles (§7.2)
-s2_greedy_min_cover <- function(
-    geom_by_key,
-    county_geom_5070,
-    min_remaining_frac = 0.005
-) {
-    keys <- names(geom_by_key)
-    if (length(keys) == 0L) return(character(0))
-
-    county_geom <- st_make_valid(st_union(county_geom_5070))
-    total_area <- as.numeric(st_area(county_geom))
-    if (is.na(total_area) || total_area <= 0) return(keys)
-
-    uncovered <- county_geom
-    selected <- character(0)
-    remaining <- keys
-
-    while (length(remaining) > 0L) {
-        rem_area <- as.numeric(st_area(uncovered))
-        if (is.na(rem_area) || (rem_area / total_area) <= min_remaining_frac) break
-
-        gains <- vapply(remaining, function(k) {
-            inter <- suppressWarnings(st_intersection(geom_by_key[[k]], uncovered))
-            if (length(inter) == 0L) return(0.0)
-            sum(as.numeric(st_area(inter)))
-        }, numeric(1))
-
-        best_i <- which.max(gains)
-        if (length(best_i) == 0L || gains[best_i] <= 1e-6 * total_area) break
-
-        best_k <- remaining[best_i]
-        selected <- c(selected, best_k)
-        remaining <- remaining[-best_i]
-        diff_g <- suppressWarnings(st_difference(uncovered, geom_by_key[[best_k]]))
-        if (length(diff_g) == 0L) break
-        uncovered <- st_make_valid(st_union(diff_g))
-    }
-    return(selected)
-}
-
-# Build N_q x 9 stencil index matrix plus N_q x 3 low_idx / high_idx elevation matrices (§7.3)
-s2_build_stencil_index <- function(grid_points, n_q) {
-    n_pts <- nrow(grid_points)
-    slot_mat <- matrix(NA_integer_, nrow = n_q, ncol = 9L)
-    low_mat  <- matrix(NA_integer_, nrow = n_q, ncol = 3L)
-    high_mat <- matrix(NA_integer_, nrow = n_q, ncol = 3L)
-    if (n_pts == 0L || n_q == 0L) {
-        return(list(slot_mat = slot_mat, low_mat = low_mat, high_mat = high_mat))
-    }
-
-    q_idx <- as.integer(grid_points$qtr_idx)
-    elev <- as.numeric(grid_points$pt_rel_elev)
-    elev[!is.finite(elev)] <- 0.0
-
-    pts_by_q <- split(seq_len(n_pts), q_idx)
-    for (q_str in names(pts_by_q)) {
-        q <- as.integer(q_str)
-        p_rows <- pts_by_q[[q_str]]
-        ord <- order(elev[p_rows], p_rows)
-        p_ord <- p_rows[ord]
-        m <- length(p_ord)
-
-        m_use <- min(m, 9L)
-        slot_mat[q, seq_len(m_use)] <- p_ord[seq_len(m_use)]
-
-        k_lh <- min(3L, floor(m / 2L))
-        if (k_lh >= 1L) {
-            low_mat[q, seq_len(k_lh)]  <- p_ord[seq_len(k_lh)]
-            high_mat[q, seq_len(k_lh)] <- p_ord[(m - k_lh + 1L):m]
-        }
-    }
-    list(slot_mat = slot_mat, low_mat = low_mat, high_mat = high_mat)
-}
-
-# Fast vectorized row median for an N x 3 matrix with NA handling
-s2_row_median3 <- function(mat3) {
-    a <- mat3[, 1L]; b <- mat3[, 2L]; c <- mat3[, 3L]
-    fa <- is.finite(a); fb <- is.finite(b); fc <- is.finite(c)
-    cnt <- fa + fb + fc
-    out <- rep(NA_real_, nrow(mat3))
-
-    i3 <- which(cnt == 3L)
-    if (length(i3) > 0L) {
-        a3 <- a[i3]; b3 <- b[i3]; c3 <- c[i3]
-        out[i3] <- a3 + b3 + c3 - pmin(a3, b3, c3) - pmax(a3, b3, c3)
-    }
-    i2 <- which(cnt == 2L)
-    if (length(i2) > 0L) {
-        s2 <- ifelse(fa[i2], a[i2], 0) + ifelse(fb[i2], b[i2], 0) + ifelse(fc[i2], c[i2], 0)
-        out[i2] <- 0.5 * s2
-    }
-    i1 <- which(cnt == 1L)
-    if (length(i1) > 0L) {
-        out[i1] <- ifelse(fa[i1], a[i1], ifelse(fb[i1], b[i1], c[i1]))
-    }
-    out
-}
-
-# Row median for an N x 9 matrix (skips all-NA rows for speed)
-s2_row_median9 <- function(mat9) {
-    out <- rep(NA_real_, nrow(mat9))
-    has_any <- rowSums(is.finite(mat9)) > 0L
-    if (!any(has_any)) return(out)
-    sub_m <- mat9[has_any, , drop = FALSE]
-    out[has_any] <- apply(sub_m, 1L, median, na.rm = TRUE)
-    out
 }
 
 # Query and select budgeted Sentinel-2 L2A scenes for one county and epoch (§7.5)
@@ -244,12 +67,11 @@ query_sentinel_epoch_items <- function(
     bbox_4326 <- st_bbox(st_transform(st_as_sfc(st_bbox(county_geom_5070)), 4326))
     bbox_vec <- as.numeric(bbox_4326[c("xmin", "ymin", "xmax", "ymax")])
 
-    # Year-by-year STAC query
     all_feats <- list()
     for (yr in ep$years) {
         dt_range <- sprintf("%d-04-01/%d-08-31", yr, yr)
-        col <- s2_with_retries(function(attempt) {
-            stac(SENTINEL_STAC_URL) |>
+        col <- with_retries(function(attempt) {
+            stac(PC_STAC_URL) |>
                 stac_search(
                     collections = SENTINEL_COLLECTION,
                     bbox        = bbox_vec,
@@ -268,7 +90,6 @@ query_sentinel_epoch_items <- function(
 
     if (length(all_feats) == 0L) return(list(spring = list(), summer = list()))
 
-    # Deduplicate by ID and verify required bands
     ids <- vapply(all_feats, function(f) f$id, character(1))
     all_feats <- all_feats[!duplicated(ids)]
 
@@ -276,16 +97,15 @@ query_sentinel_epoch_items <- function(
     valid_feats <- Filter(function(f) all(req_assets %in% names(f$assets)), all_feats)
     if (length(valid_feats) == 0L) return(list(spring = list(), summer = list()))
 
-    # Keep 91 <= DOY <= 243 and deduplicate by (s2:mgrs_tile, date) keeping lowest cloud cover
     meta_rows <- lapply(valid_feats, function(f) {
         dt_str <- substr(f$properties$datetime, 1L, 10L)
         doy <- as.integer(strftime(as.Date(dt_str), format = "%j"))
         tile <- as.character(f$properties[["s2:mgrs_tile"]])
         if (length(tile) == 0L || is.na(tile) || !nzchar(tile)) tile <- "UNK"
-        cc <- as.numeric(f$properties[["eo:cloud_cover"]])
-        if (!is.finite(cc)) cc <- 100.0
+        cc <- suppressWarnings(as.numeric(f$properties[["eo:cloud_cover"]]))
+        if (length(cc) != 1L || !is.finite(cc)) cc <- 100.0
         pb <- suppressWarnings(as.numeric(f$properties[["s2:processing_baseline"]]))
-        if (length(pb) == 0L || !is.finite(pb)) pb <- 0.0
+        if (length(pb) != 1L || !is.finite(pb)) pb <- 0.0
         list(date = dt_str, doy = doy, tile = tile, cc = cc, pb = pb)
     })
 
@@ -307,21 +127,23 @@ query_sentinel_epoch_items <- function(
     meta_rows <- meta_rows[keep_dedup]
     tiles <- vapply(meta_rows, `[[`, character(1), "tile")
 
-    # Build unioned MGRS tile footprints in EPSG:5070 and run greedy minimal cover
     unique_tiles <- setdiff(unique(tiles), "UNK")
+    if (length(unique_tiles) == 0L) return(list(spring = list(), summer = list()))
+
     geom_by_tile <- list()
     for (tl in unique_tiles) {
         idx <- which(tiles == tl)
-        sfgs <- Filter(Negate(is.null), lapply(valid_feats[idx], function(f) s2_geojson_to_sfg(f$geometry)))
+        sfgs <- Filter(Negate(is.null), lapply(valid_feats[idx], function(f) geojson_to_sfg(f$geometry)))
         if (length(sfgs) > 0L) {
             sfc_5070 <- st_transform(st_sfc(sfgs, crs = 4326), 5070)
             geom_by_tile[[tl]] <- st_make_valid(st_union(sfc_5070))
         }
     }
 
-    keep_tiles <- s2_greedy_min_cover(geom_by_tile, county_geom_5070, min_remaining_frac = 0.005)
+    keep_tiles <- greedy_min_cover(geom_by_tile, county_geom_5070, min_remaining_frac = 0.005)
     if (length(keep_tiles) == 0L) keep_tiles <- unique_tiles
     n_t <- length(keep_tiles)
+    if (n_t == 0L) return(list(spring = list(), summer = list()))
 
     # Per-tile budgets (§7.5 #2)
     eff_spr <- max(4L, as.integer(ceiling(10 / n_t)))
@@ -332,7 +154,7 @@ query_sentinel_epoch_items <- function(
     lookup_w <- function(date_iso) {
         if (is.null(w_wt_by_date) || !(date_iso %in% names(w_wt_by_date))) return(0.0)
         w <- as.numeric(w_wt_by_date[[date_iso]])
-        if (!is.finite(w) || w < 0) 0.0 else w
+        if (length(w) != 1L || !is.finite(w) || w < 0) 0.0 else w
     }
 
     spr_selected <- list()
@@ -348,7 +170,6 @@ query_sentinel_epoch_items <- function(
         t_pbs  <- vapply(meta_rows[t_idx], `[[`, numeric(1), "pb")
         t_ws   <- vapply(t_dts, lookup_w, numeric(1), USE.NAMES = FALSE)
 
-        # Spring: descending by (w_wt + 0.5) * (1 - cloud_cover / 100)
         spr_local <- which(t_doys <= 181L)
         if (length(spr_local) > 0L) {
             spr_score <- (t_ws[spr_local] + 0.5) * (1.0 - t_ccs[spr_local] / 100.0)
@@ -365,7 +186,6 @@ query_sentinel_epoch_items <- function(
             }
         }
 
-        # Summer: ascending by cloud_cover
         sum_local <- which(t_doys > 181L)
         if (length(sum_local) > 0L) {
             sum_local <- sum_local[order(t_ccs[sum_local])]
@@ -392,42 +212,6 @@ query_sentinel_epoch_items <- function(
     list(spring = spr_selected, summer = sum_selected)
 }
 
-# Read a single Sentinel-2 band COG at specified overview_level (~80 m)
-s2_sample_band <- function(href, pts_5070, pts_crs_cache, overview_level) {
-    open_opts <- paste0("OVERVIEW_LEVEL=", as.integer(overview_level))
-    r <- rast(href, opts = open_opts, vsi = TRUE)
-    key <- crs(r)
-    if (is.null(pts_crs_cache[[key]])) {
-        pts_sf <- st_as_sf(
-            data.frame(x = pts_5070[, 1L], y = pts_5070[, 2L]),
-            coords = c("x", "y"),
-            crs = 5070
-        )
-        pts_crs_cache[[key]] <- st_coordinates(st_transform(pts_sf, crs(r)))
-    }
-    pts_mat <- pts_crs_cache[[key]]
-    e <- ext(r)
-    in_tile <- which(
-        pts_mat[, 1L] >= e$xmin & pts_mat[, 1L] <= e$xmax &
-        pts_mat[, 2L] >= e$ymin & pts_mat[, 2L] <= e$ymax
-    )
-    vals <- rep(NA_real_, nrow(pts_5070))
-    if (length(in_tile) == 0L) {
-        return(list(vals = vals, cache = pts_crs_cache, in_tile = integer(0)))
-    }
-
-    pad <- max(res(r))
-    win_ext <- ext(
-        max(e$xmin, min(pts_mat[in_tile, 1L]) - pad),
-        min(e$xmax, max(pts_mat[in_tile, 1L]) + pad),
-        max(e$ymin, min(pts_mat[in_tile, 2L]) - pad),
-        min(e$ymax, max(pts_mat[in_tile, 2L]) + pad)
-    )
-    r_win <- crop(r, win_ext)
-    vals[in_tile] <- as.numeric(terra::extract(r_win, pts_mat[in_tile, , drop = FALSE])[[1]])
-    list(vals = vals, cache = pts_crs_cache, in_tile = in_tile)
-}
-
 # Scale Sentinel-2 L2A digital numbers with ESA PB >= 04.00 BOA_ADD_OFFSET (-1000) correction
 s2_scale_reflectance <- function(dn, pb) {
     offset <- if (is.finite(pb) && pb >= 4.0) 1000.0 else 0.0
@@ -452,38 +236,34 @@ extract_sentinel_epoch <- function(
 
     make_empty_df <- function() {
         data.frame(
-            unit_key             = s2_make_unit_key(quarters),
-            GEOID                = if ("GEOID" %in% names(quarters)) as.character(quarters$GEOID) else rep(NA_character_, n_q),
-            epoch                = rep(as.character(epoch_key), n_q),
-            s2w_spr_s2_str       = rep(NA_real_, n_q),
-            s2w_spr_s2_ndmi      = rep(NA_real_, n_q),
-            s2w_spr_s2_ndvi      = rep(NA_real_, n_q),
+            unit_key              = make_unit_key(quarters),
+            GEOID                 = if ("GEOID" %in% names(quarters)) as.character(quarters$GEOID) else rep(NA_character_, n_q),
+            epoch                 = rep(as.character(epoch_key), n_q),
+            s2w_spr_s2_str        = rep(NA_real_, n_q),
+            s2w_spr_s2_ndmi       = rep(NA_real_, n_q),
+            s2w_spr_s2_ndvi       = rep(NA_real_, n_q),
             s2w_spr_s2_swir_ratio = rep(NA_real_, n_q),
-            s2w_spr_s2_lh_str    = rep(NA_real_, n_q),
-            s2w_spr_s2_lh_ndmi   = rep(NA_real_, n_q),
-            s2w_spr_s2_lh_ndvi   = rep(NA_real_, n_q),
-            s2w_sum_s2_str       = rep(NA_real_, n_q),
-            s2w_sum_s2_ndmi      = rep(NA_real_, n_q),
-            s2w_sum_s2_ndvi      = rep(NA_real_, n_q),
+            s2w_spr_s2_lh_str     = rep(NA_real_, n_q),
+            s2w_spr_s2_lh_ndmi    = rep(NA_real_, n_q),
+            s2w_spr_s2_lh_ndvi    = rep(NA_real_, n_q),
+            s2w_sum_s2_str        = rep(NA_real_, n_q),
+            s2w_sum_s2_ndmi       = rep(NA_real_, n_q),
+            s2w_sum_s2_ndvi       = rep(NA_real_, n_q),
             s2w_sum_s2_swir_ratio = rep(NA_real_, n_q),
-            s2w_sum_s2_lh_str    = rep(NA_real_, n_q),
-            s2w_sum_s2_lh_ndmi   = rep(NA_real_, n_q),
-            s2w_sum_s2_lh_ndvi   = rep(NA_real_, n_q),
-            has_s2               = rep(FALSE, n_q),
-            stringsAsFactors     = FALSE
+            s2w_sum_s2_lh_str     = rep(NA_real_, n_q),
+            s2w_sum_s2_lh_ndmi    = rep(NA_real_, n_q),
+            s2w_sum_s2_lh_ndvi    = rep(NA_real_, n_q),
+            has_s2                = rep(FALSE, n_q),
+            stringsAsFactors      = FALSE
         )
     }
 
-    if (n_q == 0L || n_pts == 0L) return(list(df = make_empty_df(), scenes_used = 0L))
-
-    if (all(c("x", "y") %in% names(grid_points)) &&
-        (!inherits(grid_points, "sf") || identical(st_crs(grid_points)$epsg, 5070L))) {
-        pts_5070 <- cbind(as.numeric(grid_points$x), as.numeric(grid_points$y))
-    } else {
-        pts_5070 <- st_coordinates(st_transform(grid_points, 5070))
+    if (n_q == 0L || n_pts == 0L || is.null(county_geom_5070)) {
+        return(list(df = make_empty_df(), scenes_used = 0L))
     }
 
-    stencil <- s2_build_stencil_index(grid_points, n_q)
+    pts_5070 <- extract_pts_5070(grid_points)
+    stencil <- build_stencil_elev_index(grid_points, n_q)
     sel <- query_sentinel_epoch_items(
         county_geom_5070 = county_geom_5070,
         epoch_key        = epoch_key,
@@ -513,7 +293,7 @@ extract_sentinel_epoch <- function(
             list(type = "FeatureCollection", features = lapply(scene_list, `[[`, "feature")),
             class = c("doc_items", "rstac_doc", "list")
         )
-        signed <- s2_with_retries(
+        signed <- with_retries(
             function(attempt) items_sign(col_stub, sign_fn = sign_planetary_computer()),
             attempts = 3L,
             base_delay = 2.0
@@ -522,7 +302,7 @@ extract_sentinel_epoch <- function(
 
         for (i in seq_along(scene_list)) {
             if ((proc.time()[["elapsed"]] - signed_at) > 420) {
-                signed <- s2_with_retries(
+                signed <- with_retries(
                     function(attempt) items_sign(col_stub, sign_fn = sign_planetary_computer()),
                     attempts = 3L,
                     base_delay = 2.0
@@ -531,7 +311,7 @@ extract_sentinel_epoch <- function(
             }
 
             pb <- scene_list[[i]]$pb
-            scene_vals <- tryCatch(s2_with_retries(function(attempt) {
+            scene_vals <- tryCatch(with_retries(function(attempt) {
                 if (attempt > 1L) {
                     signed <<- items_sign(col_stub, sign_fn = sign_planetary_computer())
                     signed_at <<- proc.time()[["elapsed"]]
@@ -539,20 +319,20 @@ extract_sentinel_epoch <- function(
                 feat <- signed$features[[i]]
 
                 # 1. Sample SCL at OVERVIEW_LEVEL=1 (~80 m); keep strictly classes {4, 5}
-                scl_res <- s2_sample_band(feat$assets$SCL$href, pts_5070, pts_crs_cache, overview_level = 1L)
+                scl_res <- sample_cog_band(feat$assets$SCL$href, pts_5070, pts_crs_cache, overview_level = 1L)
                 pts_crs_cache <<- scl_res$cache
                 scl <- as.integer(round(scl_res$vals))
                 clr <- !is.na(scl) & (scl %in% SENTINEL_CLEAR_SCL)
                 if (sum(clr) < 20L) return(NULL)
 
-                # 2. Sample 10 m bands at OV2 (~80 m) and 20 m bands at OV1 (~80 m)
-                b04_res <- s2_sample_band(feat$assets$B04$href, pts_5070, pts_crs_cache, overview_level = 2L)
+                # 2. Sample 10 m bands at OV2 (~80 m) and 20 m bands at OV1 (~80 m) strictly over `clr`
+                b04_res <- sample_cog_band(feat$assets$B04$href, pts_5070, pts_crs_cache, overview_level = 2L, mask = clr)
                 pts_crs_cache <<- b04_res$cache
-                b08_res <- s2_sample_band(feat$assets$B08$href, pts_5070, pts_crs_cache, overview_level = 2L)
+                b08_res <- sample_cog_band(feat$assets$B08$href, pts_5070, pts_crs_cache, overview_level = 2L, mask = clr)
                 pts_crs_cache <<- b08_res$cache
-                b11_res <- s2_sample_band(feat$assets$B11$href, pts_5070, pts_crs_cache, overview_level = 1L)
+                b11_res <- sample_cog_band(feat$assets$B11$href, pts_5070, pts_crs_cache, overview_level = 1L, mask = clr)
                 pts_crs_cache <<- b11_res$cache
-                b12_res <- s2_sample_band(feat$assets$B12$href, pts_5070, pts_crs_cache, overview_level = 1L)
+                b12_res <- sample_cog_band(feat$assets$B12$href, pts_5070, pts_crs_cache, overview_level = 1L, mask = clr)
                 pts_crs_cache <<- b12_res$cache
 
                 # 3. Radiometric reflectance scaling with PB >= 04.00 (-1000) offset correction
@@ -578,16 +358,16 @@ extract_sentinel_epoch <- function(
             scenes_used <<- scenes_used + 1L
 
             q_vals <- list(
-                s2_str        = s2_row_median9(matrix(scene_vals$s2_str[stencil$slot_mat], nrow = n_q, ncol = 9L)),
-                s2_ndmi       = s2_row_median9(matrix(scene_vals$s2_ndmi[stencil$slot_mat], nrow = n_q, ncol = 9L)),
-                s2_ndvi       = s2_row_median9(matrix(scene_vals$s2_ndvi[stencil$slot_mat], nrow = n_q, ncol = 9L)),
-                s2_swir_ratio = s2_row_median9(matrix(scene_vals$s2_swir_ratio[stencil$slot_mat], nrow = n_q, ncol = 9L)),
-                s2_lh_str     = s2_row_median3(matrix(scene_vals$s2_str[stencil$low_mat], nrow = n_q, ncol = 3L)) -
-                                s2_row_median3(matrix(scene_vals$s2_str[stencil$high_mat], nrow = n_q, ncol = 3L)),
-                s2_lh_ndmi    = s2_row_median3(matrix(scene_vals$s2_ndmi[stencil$low_mat], nrow = n_q, ncol = 3L)) -
-                                s2_row_median3(matrix(scene_vals$s2_ndmi[stencil$high_mat], nrow = n_q, ncol = 3L)),
-                s2_lh_ndvi    = s2_row_median3(matrix(scene_vals$s2_ndvi[stencil$low_mat], nrow = n_q, ncol = 3L)) -
-                                s2_row_median3(matrix(scene_vals$s2_ndvi[stencil$high_mat], nrow = n_q, ncol = 3L))
+                s2_str        = row_median9(matrix(scene_vals$s2_str[stencil$slot_mat], nrow = n_q, ncol = 9L)),
+                s2_ndmi       = row_median9(matrix(scene_vals$s2_ndmi[stencil$slot_mat], nrow = n_q, ncol = 9L)),
+                s2_ndvi       = row_median9(matrix(scene_vals$s2_ndvi[stencil$slot_mat], nrow = n_q, ncol = 9L)),
+                s2_swir_ratio = row_median9(matrix(scene_vals$s2_swir_ratio[stencil$slot_mat], nrow = n_q, ncol = 9L)),
+                s2_lh_str     = row_median3(matrix(scene_vals$s2_str[stencil$low_mat], nrow = n_q, ncol = 3L)) -
+                                row_median3(matrix(scene_vals$s2_str[stencil$high_mat], nrow = n_q, ncol = 3L)),
+                s2_lh_ndmi    = row_median3(matrix(scene_vals$s2_ndmi[stencil$low_mat], nrow = n_q, ncol = 3L)) -
+                                row_median3(matrix(scene_vals$s2_ndmi[stencil$high_mat], nrow = n_q, ncol = 3L)),
+                s2_lh_ndvi    = row_median3(matrix(scene_vals$s2_ndvi[stencil$low_mat], nrow = n_q, ncol = 3L)) -
+                                row_median3(matrix(scene_vals$s2_ndvi[stencil$high_mat], nrow = n_q, ncol = 3L))
             )
 
             wt <- scene_list[[i]]$w_wt + 1e-4
@@ -625,7 +405,8 @@ extract_sentinel_epoch <- function(
 load_sentinel_cache <- function(
     cache_dir = "data/sentinel/counties",
     geoids = NULL,
-    epochs = names(SENTINEL_EPOCHS)
+    epochs = names(SENTINEL_EPOCHS),
+    strict = FALSE
 ) {
     if (!dir.exists(cache_dir)) {
         stop(sprintf("Sentinel-2 cache directory does not exist: '%s'", cache_dir))
@@ -639,31 +420,34 @@ load_sentinel_cache <- function(
     }
     geoids <- unique(as.character(geoids))
 
-    dfs <- list()
+    dfs <- vector("list", length(geoids) * length(epochs))
+    slot <- 0L
+    n_missing <- 0L
     for (g in geoids) {
         for (ek in epochs) {
             p <- sentinel_cache_path(cache_dir, g, ek)
             if (file.exists(p)) {
-                dfs[[length(dfs) + 1L]] <- as.data.frame(read_parquet(p))
+                slot <- slot + 1L
+                dfs[[slot]] <- as.data.frame(read_parquet(p))
+            } else {
+                n_missing <- n_missing + 1L
+                if (isTRUE(strict)) {
+                    stop(sprintf("Missing Sentinel-2 cache Parquet for GEOID '%s' epoch '%s': '%s'", g, ek, p))
+                }
             }
         }
     }
-    if (length(dfs) == 0L) return(data.frame())
-    out <- as.data.frame(dplyr::bind_rows(dfs))
+    if (n_missing > 0L) {
+        warning(sprintf("load_sentinel_cache(): skipped %d missing county-epoch Parquet(s).", n_missing))
+    }
+    if (slot == 0L) return(data.frame())
+    out <- as.data.frame(dplyr::bind_rows(dfs[seq_len(slot)]))
     rownames(out) <- NULL
     return(out)
 }
 
 # Extract multi-epoch Sentinel-2 L2A features across counties with atomic
 # per-county x per-epoch Parquet caching.
-# - quarters: sf or data.frame of CDL-filtered quarters (must include `GEOID`)
-# - grid_points: sf or data.frame of stencil points (`qtr_idx`, `x`, `y`, `pt_rel_elev`)
-# - w_wt_by_county: named list (`GEOID -> named numeric vector YYYY-MM-DD -> w_wt`)
-#   or a single named numeric vector when running a single county
-# - counties_geom: optional sf of county polygons (EPSG:5070) with `GEOID` for
-#   exact greedy MGRS tile set-cover
-# - allow_unweighted / allow_missing_elev: FALSE by default to prevent
-#   accidentally caching incomplete features before Daymet & 3DEP are ready
 extract_sentinel_features <- function(
     quarters,
     grid_points,
@@ -694,7 +478,7 @@ extract_sentinel_features <- function(
             ))
         }
         warning("`grid_points$pt_rel_elev` missing; filling 0.0 (s2_lh_* contrasts will be arbitrary).")
-        grid_points$pt_rel_elev <- 0.0
+        grid_points$pt_rel_elev <- rep(0.0, nrow(grid_points))
     }
     if (is.null(w_wt_by_county) && !isTRUE(allow_unweighted)) {
         stop(paste(
@@ -709,7 +493,11 @@ extract_sentinel_features <- function(
     geoids <- unique(as.character(quarters$GEOID))
     n_geoids <- length(geoids)
     q_rows_by_g <- split(seq_len(nrow(quarters)), as.character(quarters$GEOID))
-    pt_rows_by_g <- split(seq_len(nrow(grid_points)), as.character(quarters$GEOID[grid_points$qtr_idx]))
+    pt_rows_by_g <- if (nrow(grid_points) > 0L) {
+        split(seq_len(nrow(grid_points)), as.character(quarters$GEOID[grid_points$qtr_idx]))
+    } else {
+        list()
+    }
 
     if (isTRUE(verbose)) {
         message(sprintf(
@@ -719,7 +507,8 @@ extract_sentinel_features <- function(
         ))
     }
 
-    all_dfs <- list()
+    all_dfs <- vector("list", n_geoids * length(epochs))
+    out_slot <- 0L
     n_cached <- 0L
     n_queried <- 0L
     total_scenes <- 0L
@@ -729,37 +518,12 @@ extract_sentinel_features <- function(
         q_rows <- q_rows_by_g[[g]]
         pt_rows <- pt_rows_by_g[[g]]
         q_sub <- quarters[q_rows, ]
-        sub_keys <- s2_make_unit_key(q_sub)
+        sub_keys <- make_unit_key(q_sub)
 
-        if (is.null(pt_rows) || length(pt_rows) == 0L) {
-            p_sub <- grid_points[0, ]
-        } else {
-            p_sub <- grid_points[pt_rows, ]
-            p_sub$qtr_idx <- match(p_sub$qtr_idx, q_rows)
-        }
-
+        p_sub <- NULL
         county_geom <- NULL
-        if (!is.null(counties_geom) && "GEOID" %in% names(counties_geom)) {
-            cg <- counties_geom[as.character(counties_geom$GEOID) == g, ]
-            if (nrow(cg) > 0L) county_geom <- st_transform(st_geometry(cg), 5070)
-        }
-        if (is.null(county_geom)) {
-            if (inherits(q_sub, "sf")) {
-                county_geom <- st_as_sfc(st_bbox(st_transform(q_sub, 5070)))
-            } else {
-                county_geom <- st_as_sfc(st_bbox(
-                    c(xmin = min(p_sub$x), ymin = min(p_sub$y), xmax = max(p_sub$x), ymax = max(p_sub$y)),
-                    crs = 5070
-                ))
-            }
-        }
-
         w_vec <- NULL
-        if (is.list(w_wt_by_county)) {
-            w_vec <- w_wt_by_county[[g]]
-        } else if (is.numeric(w_wt_by_county)) {
-            w_vec <- w_wt_by_county
-        }
+        prep_done <- FALSE
 
         for (ek in epochs) {
             cpath <- if (!is.null(cache_dir)) sentinel_cache_path(cache_dir, g, ek) else NULL
@@ -780,6 +544,42 @@ extract_sentinel_features <- function(
                     message(sprintf("[Sentinel-2 %d/%d] GEOID %s epoch %s: loaded from cache", k, n_geoids, g, ek))
                 }
             } else {
+                if (!prep_done) {
+                    if (is.null(pt_rows) || length(pt_rows) == 0L) {
+                        p_sub <- grid_points[0, ]
+                    } else {
+                        p_sub <- grid_points[pt_rows, ]
+                        p_sub$qtr_idx <- match(p_sub$qtr_idx, q_rows)
+                    }
+
+                    if (!is.null(counties_geom) && "GEOID" %in% names(counties_geom)) {
+                        cg <- counties_geom[as.character(counties_geom$GEOID) == g, ]
+                        if (nrow(cg) > 0L) county_geom <- st_transform(st_geometry(cg), 5070)
+                    }
+                    if (is.null(county_geom)) {
+                        if (inherits(q_sub, "sf") && nrow(q_sub) > 0L) {
+                            county_geom <- st_as_sfc(st_bbox(st_transform(q_sub, 5070)))
+                        } else if (nrow(p_sub) > 0L) {
+                            pts_g <- extract_pts_5070(p_sub)
+                            b_sf <- bbox_sf_5070_from_pts(pts_g)
+                            if (!is.null(b_sf)) county_geom <- st_as_sfc(st_bbox(b_sf))
+                        }
+                    }
+
+                    if (is.list(w_wt_by_county)) {
+                        w_vec <- w_wt_by_county[[g]]
+                    } else if (is.numeric(w_wt_by_county)) {
+                        w_vec <- w_wt_by_county
+                    }
+                    if (is.null(w_vec) && !isTRUE(allow_unweighted)) {
+                        stop(sprintf(
+                            "Missing Hooghoudt weights for GEOID '%s' in `w_wt_by_county` (set allow_unweighted = TRUE to bypass).",
+                            g
+                        ))
+                    }
+                    prep_done <- TRUE
+                }
+
                 t_ep <- proc.time()[["elapsed"]]
                 res_ep <- extract_sentinel_epoch(
                     quarters         = q_sub,
@@ -795,7 +595,7 @@ extract_sentinel_features <- function(
                 n_queried <- n_queried + 1L
 
                 if (!is.null(cpath)) {
-                    s2_write_parquet_atomic(ep_df, cpath)
+                    write_parquet_atomic(ep_df, cpath)
                 }
                 if (isTRUE(verbose)) {
                     cov_pct <- if (nrow(ep_df) > 0L) 100 * mean(ep_df$has_s2) else 0
@@ -807,11 +607,12 @@ extract_sentinel_features <- function(
                     ))
                 }
             }
-            all_dfs[[length(all_dfs) + 1L]] <- ep_df
+            out_slot <- out_slot + 1L
+            all_dfs[[out_slot]] <- ep_df
         }
     }
 
-    features_df <- if (length(all_dfs) > 0L) as.data.frame(dplyr::bind_rows(all_dfs)) else data.frame()
+    features_df <- if (out_slot > 0L) as.data.frame(dplyr::bind_rows(all_dfs[seq_len(out_slot)])) else data.frame()
     rownames(features_df) <- NULL
     elapsed_sec <- proc.time()[["elapsed"]] - t_start
 
