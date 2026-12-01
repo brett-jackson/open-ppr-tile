@@ -1,6 +1,7 @@
 source("src/usda_cdl.R")
 source("src/gnatsgo_nrcs.R")
 source("src/daymet.R")
+source("src/terrain_3dep.R")
 # Check available cache/files
 counties_5070 <- st_read("data/counties_5070.geojson", quiet = TRUE)
 cached_geoids <- sub("_quarters\\.parquet$", "", list.files("data/cdl/counties", pattern = "_quarters\\.parquet$"))

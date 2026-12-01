@@ -9,6 +9,7 @@ data/plss/
 data/cdl
 data/soils
 data/daymet
+data/terrain
 renv/library/
 renv/local/
 renv/cellar/
