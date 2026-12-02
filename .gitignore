@@ -12,6 +12,7 @@ data/daymet
 data/terrain
 data/sentinel
 data/landsat
+data/isu_td
 renv/library/
 renv/local/
 renv/cellar/
