@@ -106,13 +106,12 @@ void calc_soil_params(double sand_fraction, double clay_fraction, double organic
 // Unit test for verifying simplified and standard calculations
 int ut_calc_soil_params(void)
 {
-    int   ret_val = 0;
-    double s = 0.74;
-    double c = 0.25;
-    double om = 1;
-
-    double theta_wp = 0.0f, theta_fc = 0.0f, theta_sat = 0.0f, k_sat = 0.0f;
-    double epsilon = 0.00001;
+    int    ret_val  = 0; // Return value (0 = pass, -1 = fail)
+    double theta_wp = 0.0f, theta_fc = 0.0f, theta_sat = 0.0f, k_sat = 0.0f; // Set by calc_soil_params
+    double epsilon  = 0.00001; // Used for checking pseudoequality
+    double s  = 0.74; // Sand test fraction
+    double c  = 0.25; // Clay test fraction
+    double om = 1;    // Organic matter test percenrage
 
     calc_soil_params(s, c, om, &theta_wp, &theta_fc, &theta_sat, &k_sat);
 
