@@ -15,3 +15,6 @@ float calc_theta_sat_minus_33(float sand_fraction, float clay_fraction, float or
 
 // 0 kPa/saturated moisture, %v. Close to the volume of all pore space in soil.
 float calc_theta_sat(float sand_fraction, float clay_fraction, float organic_matter_percentage);
+
+// Saturated conductivity, mm/h.
+float k_sat(float sand_fraction, float clay_fraction, float organic_matter_percentage);

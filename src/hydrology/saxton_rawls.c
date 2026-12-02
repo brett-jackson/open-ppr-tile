@@ -45,3 +45,21 @@ float calc_theta_sat(float sand_fraction, float clay_fraction, float organic_mat
     // Return theta_sat
     return theta_fc + theta_sat_minus_33 - 0.097f * sand_fraction + 0.043f;
 }
+
+// Saturated conductivity, mm/h.
+float k_sat(float sand_fraction, float clay_fraction, float organic_matter_percentage)
+{
+    // Calculate theta_fc, theta_wp, and theta_sat
+    float theta_fc = calc_theta_fc(sand_fraction, clay_fraction, organic_matter_percentage);
+    float theta_wp = calc_theta_wp(sand_fraction, clay_fraction, organic_matter_percentage);
+    float theta_sat = calc_theta_sat(sand_fraction, clay_fraction, organic_matter_percentage);
+
+    // Solve for coefficient of moisture tension B
+    float coeff_B = (log(1500.0f) - log(33.0f)) / (log(theta_fc) - log(theta_wp));
+    
+    // Solve for lambda
+    float lambda = 1.0f / coeff_B;
+
+    // Return saturated conductivity
+    return 1930.0f * pow(theta_sat - theta_fc, 3.0f - lambda);
+}
