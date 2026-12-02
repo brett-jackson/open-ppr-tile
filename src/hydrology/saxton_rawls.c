@@ -47,7 +47,7 @@ float calc_theta_sat(float sand_fraction, float clay_fraction, float organic_mat
 }
 
 // Saturated conductivity, mm/h.
-float k_sat(float sand_fraction, float clay_fraction, float organic_matter_percentage)
+float calc_k_sat(float sand_fraction, float clay_fraction, float organic_matter_percentage)
 {
     // Calculate theta_fc, theta_wp, and theta_sat
     float theta_fc = calc_theta_fc(sand_fraction, clay_fraction, organic_matter_percentage);
@@ -62,4 +62,77 @@ float k_sat(float sand_fraction, float clay_fraction, float organic_matter_perce
 
     // Return saturated conductivity
     return 1930.0f * pow(theta_sat - theta_fc, 3.0f - lambda);
+}
+
+// Fast calculation for three major soil moisture parameters (theta_wp, theta_fc, theta_sat) and saturated conductivity (k_sat)
+void calc_soil_params(float sand_fraction, float clay_fraction, float organic_matter_percentage,
+                      float *theta_wp_ptr, float *theta_fc_ptr, float *theta_sat_ptr, float *k_sat_ptr)
+{
+    // Convenient renaming, compiled out
+    float s = sand_fraction;
+    float c = clay_fraction;
+    float om = organic_matter_percentage;
+    // Calculate interaction terms once
+    float som = sand_fraction * organic_matter_percentage;
+    float com = clay_fraction * organic_matter_percentage;
+    float sc = sand_fraction * clay_fraction;
+
+    // Simplified wilting point
+    *theta_wp_ptr = 0.01534f - 0.02736f * s + 0.55518f * c + 0.00684f * om + 0.00570f * som - 0.01482f * com + 0.07752f * sc;
+
+    // Intermediate calculation
+    float theta_fc_first = 0.299f + -0.251f * s + 0.195f * c + 0.011f * om + 0.006f * som - 0.027f * com + 0.452f * sc;
+
+    // delta = saturation - field capacity
+    float delta_s_fc = 0.063608f + 0.357808f * s + 0.055624f * c + 0.035992f * om - 0.029448f * som - 0.044172f * com - 0.955424f * sc;
+
+    // Simplified field capacity
+    *theta_fc_ptr = theta_fc_first * (1.283f * theta_fc_first + 0.626f) - 0.015f;
+
+    // Simplified saturation
+    *theta_sat_ptr = *theta_fc_ptr + delta_s_fc;
+
+    // Simplified saturated conductivity
+    *k_sat_ptr = 46320.0f*pow(delta_s_fc,3 - 0.2620055649f * log(*theta_fc_ptr / *theta_wp_ptr));
+
+    return;
+} 
+
+int ut_calc_soil_params(void)
+{
+    int   ret_val = 0;
+    float s = 0.74;
+    float c = 0.25;
+    float om = 1;
+
+    float theta_wp = 0.0f, theta_fc = 0.0f, theta_sat = 0.0f, k_sat = 0.0f;
+    float epsilon = 0.00001;
+
+    calc_soil_params(s, c, om, &theta_wp, &theta_fc, &theta_sat, &k_sat);
+
+    if(abs(theta_wp - calc_theta_wp(s,c,om)) > epsilon)
+    {
+        printf("Epsilon exceded for theta_wp.\n");
+        ret_val = -1;
+    }
+
+    if(abs(theta_fc - calc_theta_fc(s,c,om)) > epsilon)
+    {
+        printf("Epsilon exceded for theta_fc.\n");
+        ret_val = -1;
+    }
+
+    if(abs(theta_sat - calc_theta_sat(s,c,om)) > epsilon)
+    {
+        printf("Epsilon exceded for theta_sat.\n");
+        ret_val = -1;
+    }
+
+    if(abs(k_sat - calc_k_sat(s,c,om)) > epsilon)
+    {
+        printf("Epsilon exceded for k_sat.\n");
+        ret_val = -1;
+    }
+
+    return ret_val;
 }
