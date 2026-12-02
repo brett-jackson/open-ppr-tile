@@ -1,3 +1,7 @@
+#include <stdlib.h>
+#include <stdio.h>
+#include <math.h>
+
 // 1500 kPa/wilting point moisture, %v. Close to the volume of micropore space in soil.
 float calc_theta_wp(float sand_fraction, float clay_fraction, float organic_matter_percentage)
 {
@@ -110,29 +114,39 @@ int ut_calc_soil_params(void)
 
     calc_soil_params(s, c, om, &theta_wp, &theta_fc, &theta_sat, &k_sat);
 
-    if(abs(theta_wp - calc_theta_wp(s,c,om)) > epsilon)
+    float _theta_wp = calc_theta_wp(s,c,om);
+    if(fabsf(theta_wp - _theta_wp) > epsilon)
     {
-        printf("Epsilon exceded for theta_wp.\n");
+        printf("Epsilon exceded for theta_wp (%f, %f).\n", theta_wp, _theta_wp);
         ret_val = -1;
     }
 
-    if(abs(theta_fc - calc_theta_fc(s,c,om)) > epsilon)
+    float _theta_fc = calc_theta_fc(s,c,om);
+    if(fabsf(theta_fc - _theta_fc) > epsilon)
     {
-        printf("Epsilon exceded for theta_fc.\n");
+        printf("Epsilon exceded for theta_fc (%f, %f).\n", theta_fc, _theta_fc);
         ret_val = -1;
     }
 
-    if(abs(theta_sat - calc_theta_sat(s,c,om)) > epsilon)
+    float _theta_sat = calc_theta_sat(s,c,om);
+    if(fabsf(theta_sat - _theta_sat) > epsilon)
     {
-        printf("Epsilon exceded for theta_sat.\n");
+        printf("Epsilon exceded for theta_sat (%f, %f).\n", theta_sat, _theta_sat);
         ret_val = -1;
     }
 
-    if(abs(k_sat - calc_k_sat(s,c,om)) > epsilon)
+    float _k_sat = calc_k_sat(s,c,om);
+    if(fabsf(k_sat - _k_sat) > epsilon)
     {
-        printf("Epsilon exceded for k_sat.\n");
+        printf("Epsilon exceded for k_sat (%f, %f).\n", k_sat, _k_sat);
         ret_val = -1;
     }
 
     return ret_val;
+}
+
+int main(int argc, char **argv)
+{
+    // Run unit tests
+    ut_calc_soil_params();
 }
