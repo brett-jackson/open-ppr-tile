@@ -2,6 +2,7 @@ source("src/usda_cdl.R")
 source("src/gnatsgo_nrcs.R")
 source("src/daymet.R")
 source("src/terrain_3dep.R")
+
 # Check available cache/files
 counties_5070 <- st_read("data/counties_5070.geojson", quiet = TRUE)
 cached_geoids <- sub("_quarters\\.parquet$", "", list.files("data/cdl/counties", pattern = "_quarters\\.parquet$"))
@@ -62,3 +63,5 @@ terrain_res <- attach_3dep_terrain(quarters, grid_points)
 print("3DEP data loaded.")
 quarters    <- terrain_res$quarters
 grid_points <- terrain_res$grid_points
+# Build C functions
+c_build <- system2("make",args = c("-C","c/hydrology/"),stdout = TRUE)

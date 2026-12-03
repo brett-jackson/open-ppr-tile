@@ -1,3 +1,6 @@
+#ifndef SAXTON_RAWLS_H
+#define SAXTON_RAWLS_H
+
 /*
 ** Declarations for functions used in Saxton-Rawls calculations
 ** Note, organic matter is used as a percentage in Saxton-Rawls, while sand and clay are fractions
@@ -24,3 +27,7 @@ void calc_soil_params(double sand_fraction, double clay_fraction, double organic
                       double *theta_wp_ptr, double *theta_fc_ptr, double *theta_sat_ptr, double *k_sat_ptr);
 
 int ut_calc_soil_params(void);
+
+void sr_unit_tests(void);
+
+#endif

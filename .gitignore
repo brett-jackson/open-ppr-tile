@@ -22,3 +22,5 @@ renv/python/
 renv/sandbox/
 renv/staging/
 __pycache__
+*.o
+*.bin
