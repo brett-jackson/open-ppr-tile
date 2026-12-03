@@ -1,20 +1,20 @@
 CC := gcc
 CFLAGS := -Wall -Wextra -std=c11
-DEFINES ?= -DDATA_PATH=\"../../../data/radar_precip/stage4_24h/2022/ST4.2022060112.24h.grib\"
+
 # Automatically find all .c files in the current directory
 SRCS := $(wildcard *.c)
 OBJS := $(SRCS:.c=.o)
 
 # Detect OS and configure platform-specific variables
 ifeq ($(OS),Windows_NT)
-    TARGET := hydrology.exe
+    TARGET := hydrology_task.exe
     RM := del /Q /F
     # Fix path slashes for Windows del command
     CLEAN_OBJS := $(subst /,\,$(OBJS))
     LDFLAGS := 
 else
     UNAME_S := $(shell uname -s)
-    TARGET := hydrology.bin
+    TARGET := hydrology_task.bin
     RM := rm -f
     CLEAN_OBJS := $(OBJS)
     
@@ -36,7 +36,7 @@ $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
 %.o: %.c
-	$(CC) $(CFLAGS) -c $< -o $@ $(DEFINES)
+	$(CC) $(CFLAGS) -c $< -o $@
 
 clean:
 	$(RM) $(CLEAN_OBJS) $(TARGET)
