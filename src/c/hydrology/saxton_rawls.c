@@ -146,8 +146,7 @@ int ut_calc_soil_params(void)
     return ret_val;
 }
 
-// Entry point, use for unit tests
-int main(int argc, char **argv)
+void sr_unit_tests(void)
 {
     // Run unit tests
     printf("ut_calc_soil_params %s\n",ut_calc_soil_params()>=0? "passed" : "failed");
