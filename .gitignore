@@ -13,6 +13,7 @@ data/terrain
 data/sentinel
 data/landsat
 data/isu_td
+data/radar_precip
 renv/library/
 renv/local/
 renv/cellar/
@@ -20,3 +21,4 @@ renv/lock/
 renv/python/
 renv/sandbox/
 renv/staging/
+__pycache__

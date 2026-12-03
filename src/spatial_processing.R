@@ -6,13 +6,7 @@ source("src/terrain_3dep.R")
 counties_5070 <- st_read("data/counties_5070.geojson", quiet = TRUE)
 cached_geoids <- sub("_quarters\\.parquet$", "", list.files("data/cdl/counties", pattern = "_quarters\\.parquet$"))
 # Load CDL cache if available
-if (all(counties_5070$GEOID %in% cached_geoids)) {
-    print("CDL cache available, loading filtered grid points.")
-    cdl_filtered <- load_cdl_cache("data/cdl/counties")
-    print("CDL cache loaded.")
-    quarters <- cdl_filtered$quarters
-    grid_points  <- cdl_filtered$grid_points
-} else {
+if (!all(counties_5070$GEOID %in% cached_geoids)) {
     print("No CDL cache available, starting preprocessing toolchain.")
     # Ensure spatial data is complete
     source("src/preprocessing.R")
@@ -41,11 +35,16 @@ if (all(counties_5070$GEOID %in% cached_geoids)) {
     grid_points <- grid_points[inside, ]
     print("Grid points filtered by geometry")
     # Filter out non-cropland quarters and points
-    cdl_filtered <- filter_stable_cropland(quarters, grid_points)
-    quarters <- cdl_filtered$quarters
-    grid_points  <- cdl_filtered$grid_points
+    filter_stable_cropland(quarters, grid_points)
+    rm(quarters, grid_points, qtr_centers, center_coords, sample_df, hits, inside)
     print("Cropland filtering complete.")
 }
+# Load CDL cache
+print("CDL cache available, loading filtered grid points.")
+cdl_filtered <- load_cdl_cache("data/cdl/counties")
+print("CDL cache loaded.")
+quarters <- cdl_filtered$quarters
+grid_points  <- cdl_filtered$grid_points
 ### CDL Dependent Steps ###
 # Load soils data
 print("Loading soils data.")
