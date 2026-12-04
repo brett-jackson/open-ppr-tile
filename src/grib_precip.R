@@ -1,8 +1,14 @@
 library(terra)
 
-MRMS_GAUGE_HOURLY  <- "data/radar_precip/mrms_gaugecorr_01h/"
-MRMS_MULTI_HOURLY  <- "data/radar_precip/mrms_multisensor_01h/"
-STAGE4_GRIB1_DAILY <- "data/radar_precip/stage4_24h/"
+# Useful paths
+MRMS_OUT    <- "data/radar_precip/mrms_interp.bin"
+MRMS_SAMPLE <- "data/radar_precip/mrms_gaugecorr_01h/2015/05/GaugeCorr_QPE_01H_00.00_20150506-200000.grib2"
+
+STAGE4_GRIB1_OUT    <- "data/radar_precip/stage4_grib1_interp.bin"
+STAGE4_GRIB1_SAMPLE <- "data/radar_precip/stage4_24h/2002/ST4.2002040112.24h.grib"
+
+STAGE4_GRIB2_OUT   <- "data/radar_precip/stage4_grib2_interp.bin"
+STAGE4_GRIB2_SAMPLE<- "data/radar_precip/stage4_24h/2026/ST4.2026010112.24h.grib"
 
 # Create interpolation table from points and grib
 # Parameters:

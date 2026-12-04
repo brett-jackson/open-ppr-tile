@@ -1,3 +1,4 @@
+source("src/grib_precip.R")
 source("src/usda_cdl.R")
 source("src/gnatsgo_nrcs.R")
 source("src/daymet.R")
@@ -6,18 +7,22 @@ source("src/terrain_3dep.R")
 # Check available cache/files
 counties_5070 <- st_read("data/counties_5070.geojson", quiet = TRUE)
 cached_geoids <- sub("_quarters\\.parquet$", "", list.files("data/cdl/counties", pattern = "_quarters\\.parquet$"))
+
 # Load CDL cache if available
 if (!all(counties_5070$GEOID %in% cached_geoids)) {
     print("No CDL cache available, starting preprocessing toolchain.")
     # Ensure spatial data is complete
     source("src/preprocessing.R")
     print("Preprocessing complete.")
+
     # Read PLSS quarters from .gpkg
     quarters <- st_read("data/plss/plss_quarters_5070.gpkg", quiet = TRUE)
     print("Quarters read from .gpkg.")
+
     # Calculate centerpoints of PLSS quarters
     qtr_centers <- st_point_on_surface(st_geometry(quarters))
     print("Centerpoints calculated.")
+
     # Create 9-point sampling grid with 200m spacing around each centerpoint
     center_coords <- st_coordinates(qtr_centers)
     center_count <- nrow(center_coords)
@@ -30,22 +35,26 @@ if (!all(counties_5070$GEOID %in% cached_geoids)) {
     )
     grid_points <- st_as_sf(sample_df, coords = c("x", "y"), crs = st_crs(quarters), remove = FALSE)
     print("Grid points created.")
+
     # Remove samples outside of quarter
     hits <- st_within(grid_points, quarters)
     inside <- mapply(`%in%`, grid_points$qtr_idx, hits)
     grid_points <- grid_points[inside, ]
     print("Grid points filtered by geometry")
+    
     # Filter out non-cropland quarters and points
     filter_stable_cropland(quarters, grid_points)
     rm(quarters, grid_points, qtr_centers, center_coords, sample_df, hits, inside)
     print("Cropland filtering complete.")
 }
+
 # Load CDL cache
 print("CDL cache available, loading filtered grid points.")
 cdl_filtered <- load_cdl_cache("data/cdl/counties")
 print("CDL cache loaded.")
 quarters <- cdl_filtered$quarters
 grid_points  <- cdl_filtered$grid_points
+
 ### CDL Dependent Steps ###
 # Load soils data
 print("Loading soils data.")
@@ -53,15 +62,25 @@ soils_res <- attach_gnatsgo_soils(quarters, grid_points)
 print("Soil data loaded.")
 quarters <- soils_res$quarters
 grid_points <- soils_res$grid_points
+
 # Load Daymet precip data
 print("Loading Daymet precip data.")
 daymet_res <- fetch_daymet_counties(quarters)
 print("Daymet precip data loaded.")
+
+# Build interpolation tables for MRMS and Stage IV
+print("Building interpolation tables for MRMS and Stage IV.")
+build_grib_interpolation_table(grid_points, "EPSG:5070", MRMS_SAMPLE,         MRMS_OUT)
+build_grib_interpolation_table(grid_points, "EPSG:5070", STAGE4_GRIB1_SAMPLE, STAGE4_GRIB1_OUT)
+build_grib_interpolation_table(grid_points, "EPSG:5070", STAGE4_GRIB2_SAMPLE, STAGE4_GRIB2_OUT)
+print("Built interpolation tables.")
+
+# Build C functions
+c_build <- system2("make",args = c("-C","/src/c/hydrology/"),stdout = TRUE)
+
 # Load 3DEP data
 print("Loading 3DEP data.")
 terrain_res <- attach_3dep_terrain(quarters, grid_points)
 print("3DEP data loaded.")
 quarters    <- terrain_res$quarters
 grid_points <- terrain_res$grid_points
-# Build C functions
-c_build <- system2("make",args = c("-C","c/hydrology/"),stdout = TRUE)
