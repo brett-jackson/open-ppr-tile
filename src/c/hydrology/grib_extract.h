@@ -1,17 +1,34 @@
 #ifndef DRAINAGE_H
 #define DRAINAGE_H
 
+#include <stdint.h>
+
 #define START_DATE "2002-05-01"
 #define END_DATE   "2024-12-31"
 
-typedef enum TASK_TYPE{
+typedef enum TASK_TYPE
+{
     NONE,
-    POINT_TABLE,
     PRECIP_BATCH,
     COUNTY_HYDROLOGY
 } TASK_TYPE;
 
+typedef struct __attribute__((packed)) INTERP_TBL_HDR
+{
+    uint32_t point_count;
+    uint32_t grib_dim_x;
+    uint32_t grib_dim_y;
+} INTERP_TBL_HDR;
+
+typedef struct __attribute__((packed)) INTERP_POINT
+{
+    uint32_t point_flat_idx;
+    float    x_frac;
+    float    y_frac;
+} INTERP_POINT;
+
 int main(void);
 
+int task_precip_batch(char * interp_table, int file_count, char **filepaths);
 
 #endif
