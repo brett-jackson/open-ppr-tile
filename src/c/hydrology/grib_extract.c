@@ -69,6 +69,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     if (!interp_points) {
         fprintf(stderr, "Error %d: Couldn't allocate memory for interpolation point array\n", errno);
         fclose(fd);
+        free(interp_points);
         return -1;
     }
 
@@ -90,12 +91,81 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     ** 2) Read GRIB data into memory
     ** 3) Close GRIB file
     ** 4) Ensure that the GRIB data dimensions match those indicated by the interpolation table header
+    ** 5) Loop through the interpolation table and calculate interpolated values for each point.
+    ** 6) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
     */
+    for(int file_idx = 0; file_idx < file_count; file_idx++) {
+        // 1) Open GRIB file
+        char * filepath = filepaths[file_idx];
+        int grib_error = CODES_SUCCESS;
+        size_t grib_point_count = 0;
+        FILE *grib_fd = fopen(filepath, "rb");
+        codes_handle *codes_hdl = codes_handle_new_from_file(NULL, grib_fd, PRODUCT_GRIB, &grib_error);
+        if (grib_error != CODES_SUCCESS) {
+            fprintf(stderr, "Error %d: ecCodes returned an error when creating codes handle %s\n", grib_error, path);
+            fclose(grib_fd);
+            free(interp_points);
+            return -1;
+        }
 
+        // 2) Read GRIB data into memory
+        codes_get_size(codes_hdl, "values", &grib_point_count);
+        double *grib_vals = malloc(grib_point_count * sizeof(double));
+        codes_get_double_array(codes_hdl, "values", grib_vals, &grib_point_count);
 
-    // Free malloc memory
+        // 3) Close GRIB file
+        codes_handle_delete(codes_hdl);
+        fclose(grib_fd);
+
+        // 4) Ensure that the GRIB data dimensions match those indicated by the interpolation table header
+        if(grib_point_count != interp_hdr.point_count) {
+            fprintf(stderr, "Point count mismatch: GRIB file %s has %zu points, interpolation table has %u points\n", filepath, grib_point_count, interp_hdr.point_count);
+            free(grib_vals);
+            free(interp_points);
+            return -1;
+        }
+
+        // 5) Loop through the interpolation table and calculate interpolated values for each point.
+        double *interpolations = malloc(interp_hdr.point_count * sizeof(double));
+        for(uint32_t interp_idx = 0; interp_idx < interp_hdr.point_count; interp_idx++) {
+            // Get interpolation point from table
+            INTERP_POINT *interp_point = &interp_points[interp_idx];
+
+            // Get flat index to access GRIB data
+            uint32_t point_flat_idx = interp_point->point_flat_idx;
+
+            // Get values surrounding the interpolation point and calculate the bilinear interpolation
+            double x0y0 = grib_vals[point_flat_idx];
+            double x1y0 = grib_vals[point_flat_idx + 1];
+            double x0y1 = grib_vals[point_flat_idx + interp_hdr.grib_dim_x];
+            double x1y1 = grib_vals[point_flat_idx + interp_hdr.grib_dim_x + 1]; 
+
+            interpolations[interp_idx] = (x0y0)*(1 - interp_point->x_frac)*(1 - interp_point->y_frac) +
+                                         (x1y0)*(interp_point->x_frac)*(1 - interp_point->y_frac) +
+                                         (x0y1)*(1 - interp_point->x_frac)*(interp_point->y_frac) +
+                                         (x1y1)*(interp_point->x_frac)*(interp_point->y_frac);
+        }
+
+        // 6) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
+        char *bin_filepath = malloc(strlen(filepath) + strlen(".bin") + 1);
+        sprintf(bin_filepath, "%s.bin", filepath);
+        FILE *bin_fd = fopen(bin_filepath, "wb");
+        if (!bin_fd) {
+            fprintf(stderr, "Failed to create binary file %s\n", bin_filepath);
+            free(bin_filepath);
+            free(grib_vals);
+            free(interpolations);
+            free(interp_points);
+            return -1;
+        }
+        fwrite(interpolations, sizeof(double), interp_hdr.point_count, bin_fd);
+        fclose(bin_fd);
+        free(bin_filepath);
+        free(grib_vals);
+        free(interpolations);
+    }
+
     free(interp_points);
 
-    //
-
+    return 0;
 }
