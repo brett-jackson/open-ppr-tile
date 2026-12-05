@@ -62,6 +62,13 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     size_t grib_expected_size = (size_t)interp_hdr.grib_dim_x * (size_t)interp_hdr.grib_dim_y;
     double *grib_daily = malloc(grib_expected_size * sizeof(double)); // Used for summing sub-day data prior to saving
     double *grib_vals  = malloc(grib_expected_size * sizeof(double)); // Used to hold data from the current GRIB in question
+    if (!grib_daily || !grib_vals) {
+        fprintf(stderr, "Failed to allocate memory for grib processing\n");
+        if(grib_daily) free(grib_daily);
+        if(grib_vals) free(grib_vals);
+        fclose(fd);
+        return -1;
+    }
     memset(grib_daily,0,grib_expected_size * sizeof(double));
     memset(grib_vals,0,grib_expected_size * sizeof(double));
 
@@ -70,6 +77,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     uint32_t file_len = ftell(fd);
     if (file_len != sizeof(INTERP_TBL_HDR) + interp_hdr.point_count * sizeof(INTERP_POINT)) {
         fprintf(stderr, "File length/point count mismatch in interpolation table %s\n", interp_table);
+        free(grib_daily); free(grib_vals);
         fclose(fd);
         return -1;
     }
@@ -117,8 +125,8 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     ** 1) Create ecCodes handle from GRIB file
     ** 2) Ensure that the GRIB data dimensions match those indicated by the interpolation table header
     ** 3) Store GRIB values to array
-    ** 4) Delete ecCodes handle
-    ** 5) Check date coverage of GRIB data
+    ** 4) Check date coverage of GRIB data
+    ** 5) Delete ecCodes handle
     ** 6) Sum sub-day data with previous loop's same-day data.
     ** 7) Calculate interpolations on prior different-day data.
     ** 8) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
@@ -157,10 +165,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         // 3) Store GRIB values to array
         codes_get_double_array(codes_hdl, "values", grib_vals, &grib_point_count);
 
-        // 4) Delete ecCodes handle
-        codes_handle_delete(codes_hdl);
-
-        // 5) Check date coverage of GRIB data
+        // 4) Check date coverage of GRIB data
         long coverage_hrs = 0;
         long end_date_utc = 0;
         long end_hour_utc = 0;
@@ -173,6 +178,9 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
             free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
             return -1;
         }
+
+        // 5) Delete ecCodes handle
+        codes_handle_delete(codes_hdl);
 
         // Standardize date for hourly data
         if(end_hour_utc > 1200 && coverage_hrs == 1)
@@ -247,6 +255,11 @@ int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float *
 {
     // 7) Loop through the interpolation table and calculate interpolated values for each point.
     double *interpolations = malloc(interp_hdr->point_count * sizeof(double));
+    if(!interpolations)
+    {
+        fprintf(stderr, "Failed to allocate interpolation array\n");
+        return -1;
+    }
     for(uint32_t tbl_idx = 0; tbl_idx < interp_hdr->point_count; tbl_idx++) {
         // Get values surrounding the interpolation point and calculate the bilinear interpolation
         double x0y0 = grib[flat_idx[tbl_idx]];
@@ -285,11 +298,16 @@ int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float *
 
     // 8) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
     char *bin_filepath = malloc(strlen(filepath) + strlen(".bin") + 1);
+    if(!bin_filepath)
+    {
+        fprintf(stderr, "Failed to allocate binary filepath\n");
+        return -1;
+    }
     sprintf(bin_filepath, "%s.bin", filepath);
     FILE *bin_fd = fopen(bin_filepath, "wb");
     if (!bin_fd) {
         fprintf(stderr, "Failed to create binary file %s\n", bin_filepath);
-        free(bin_filepath); free(interpolations); free(flat_idx); free(x_frac); free(y_frac);
+        free(bin_filepath); free(interpolations);
         return -1;
     }
     fwrite(interpolations, sizeof(double), interp_hdr->point_count, bin_fd);
