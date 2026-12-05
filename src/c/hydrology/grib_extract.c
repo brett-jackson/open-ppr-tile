@@ -63,24 +63,38 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         fclose(fd);
         return -1;
     }
+    // Return pointer to just after header
+    fseek(fd, sizeof(INTERP_TBL_HDR), SEEK_SET);
 
-    // malloc array of INTERP_POINT structs of length point_count from header
-    INTERP_POINT *interp_points = malloc(interp_hdr.point_count * sizeof(INTERP_POINT));
-    if (!interp_points) {
-        fprintf(stderr, "Error %d: Couldn't allocate memory for interpolation point array\n", errno);
+    // malloc arrays for interpolation flat indices
+    uint32_t * flat_idx = malloc(interp_hdr.point_count * sizeof(uint32_t));
+    if (!flat_idx) {
+        fprintf(stderr, "Error %d: Couldn't allocate memory for interpolation flat index arrays\n", errno);
         fclose(fd);
-        free(interp_points);
+        free(flat_idx);
         return -1;
     }
 
-    // Populate interpolation point array from file
-    fseek(fd, sizeof(INTERP_TBL_HDR), SEEK_SET);
-    if (fread(interp_points, sizeof(INTERP_POINT), interp_hdr.point_count, fd) != interp_hdr.point_count) {
-        fprintf(stderr, "Failed to read interpolation table into memory%s\n", interp_table);
+    // malloc arrays for interpolation fractions for x
+    float * x_frac = malloc(interp_hdr.point_count * sizeof(float));
+    if (!x_frac) {
+        fprintf(stderr, "Error %d: Couldn't allocate memory for x fraction interpolation arrays\n", errno);
         fclose(fd);
-        free(interp_points);
+        free(flat_idx);
+        free(x_frac);
         return -1;
-    };
+    }
+
+    // malloc arrays for interpolation fractions for y
+    float * y_frac = malloc(interp_hdr.point_count * sizeof(float));
+    if (!y_frac) {
+        fprintf(stderr, "Error %d: Couldn't allocate memory for y fraction interpolation arrays\n", errno);
+        fclose(fd);
+        free(flat_idx);
+        free(x_frac);
+        free(y_frac);
+        return -1;
+    }
 
     // Close interpolation table file
     fclose(fd);
@@ -104,7 +118,9 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         if (grib_error != CODES_SUCCESS) {
             fprintf(stderr, "Error %d: ecCodes returned an error when creating codes handle %s\n", grib_error, path);
             fclose(grib_fd);
-            free(interp_points);
+            free(flat_idx);
+            free(x_frac);
+            free(y_frac);
             return -1;
         }
 
@@ -121,29 +137,25 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         if(grib_point_count != interp_hdr.point_count) {
             fprintf(stderr, "Point count mismatch: GRIB file %s has %zu points, interpolation table has %u points\n", filepath, grib_point_count, interp_hdr.point_count);
             free(grib_vals);
-            free(interp_points);
+            free(flat_idx);
+            free(x_frac);
+            free(y_frac);
             return -1;
         }
 
         // 5) Loop through the interpolation table and calculate interpolated values for each point.
         double *interpolations = malloc(interp_hdr.point_count * sizeof(double));
-        for(uint32_t interp_idx = 0; interp_idx < interp_hdr.point_count; interp_idx++) {
-            // Get interpolation point from table
-            INTERP_POINT *interp_point = &interp_points[interp_idx];
-
-            // Get flat index to access GRIB data
-            uint32_t point_flat_idx = interp_point->point_flat_idx;
-
+        for(uint32_t tbl_idx = 0; tbl_idx < interp_hdr.point_count; tbl_idx++) {
             // Get values surrounding the interpolation point and calculate the bilinear interpolation
-            double x0y0 = grib_vals[point_flat_idx];
-            double x1y0 = grib_vals[point_flat_idx + 1];
-            double x0y1 = grib_vals[point_flat_idx + interp_hdr.grib_dim_x];
-            double x1y1 = grib_vals[point_flat_idx + interp_hdr.grib_dim_x + 1]; 
+            double x0y0 = grib_vals[flat_idx[tbl_idx]];
+            double x1y0 = grib_vals[flat_idx[tbl_idx] + 1];
+            double x0y1 = grib_vals[flat_idx[tbl_idx] + interp_hdr.grib_dim_x];
+            double x1y1 = grib_vals[flat_idx[tbl_idx] + interp_hdr.grib_dim_x + 1]; 
 
-            interpolations[interp_idx] = (x0y0)*(1 - interp_point->x_frac)*(1 - interp_point->y_frac) +
-                                         (x1y0)*(interp_point->x_frac)*(1 - interp_point->y_frac) +
-                                         (x0y1)*(1 - interp_point->x_frac)*(interp_point->y_frac) +
-                                         (x1y1)*(interp_point->x_frac)*(interp_point->y_frac);
+            interpolations[tbl_idx] = (x0y0)*(1 - x_frac[tbl_idx])*(1 - y_frac[tbl_idx]) +
+                                         (x1y0)*(x_frac[tbl_idx])*(1 - y_frac[tbl_idx]) +
+                                         (x0y1)*(1 - x_frac[tbl_idx])*(y_frac[tbl_idx]) +
+                                         (x1y1)*(x_frac[tbl_idx])*(y_frac[tbl_idx]);
         }
 
         // 6) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
@@ -155,7 +167,9 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
             free(bin_filepath);
             free(grib_vals);
             free(interpolations);
-            free(interp_points);
+            free(flat_idx);
+            free(x_frac);
+            free(y_frac);
             return -1;
         }
         fwrite(interpolations, sizeof(double), interp_hdr.point_count, bin_fd);
@@ -165,7 +179,9 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         free(interpolations);
     }
 
-    free(interp_points);
+    free(flat_idx);
+    free(x_frac);
+    free(y_frac);
 
     return 0;
 }
