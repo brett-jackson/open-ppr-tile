@@ -58,6 +58,13 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         return -1;
     }
 
+    // Allocate summing array and working array
+    size_t grib_expected_size = (size_t)interp_hdr.grib_dim_x * (size_t)interp_hdr.grib_dim_y;
+    double *grib_daily = malloc(grib_expected_size * sizeof(double)); // Used for summing sub-day data prior to saving
+    double *grib_vals  = malloc(grib_expected_size * sizeof(double)); // Used to hold data from the current GRIB in question
+    memset(grib_daily,0,grib_expected_size * sizeof(double));
+    memset(grib_vals,0,grib_expected_size * sizeof(double));
+
     // Compare file length to header and point count
     fseek(fd, 0, SEEK_END);
     uint32_t file_len = ftell(fd);
@@ -73,7 +80,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     uint32_t * flat_idx = malloc(interp_hdr.point_count * sizeof(uint32_t));
     if (!flat_idx) {
         fprintf(stderr, "Error %d: Couldn't allocate memory for interpolation flat index arrays\n", errno);
-        fclose(fd); free(flat_idx);
+        fclose(fd); free(flat_idx); free(grib_daily); free(grib_vals);
         return -1;
     }
 
@@ -81,7 +88,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     float * x_frac = malloc(interp_hdr.point_count * sizeof(float));
     if (!x_frac) {
         fprintf(stderr, "Error %d: Couldn't allocate memory for x fraction interpolation arrays\n", errno);
-        fclose(fd); free(flat_idx); free(x_frac);
+        fclose(fd); free(flat_idx); free(x_frac); free(grib_daily); free(grib_vals);
         return -1;
     }
 
@@ -89,7 +96,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     float * y_frac = malloc(interp_hdr.point_count * sizeof(float));
     if (!y_frac) {
         fprintf(stderr, "Error %d: Couldn't allocate memory for y fraction interpolation arrays\n", errno);
-        fclose(fd); free(flat_idx); free(x_frac); free(y_frac);
+        fclose(fd); free(flat_idx); free(x_frac); free(y_frac); free(grib_daily); free(grib_vals);
         return -1;
     }
 
@@ -99,7 +106,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         fread(y_frac,   sizeof(float),    interp_hdr.point_count, fd) != interp_hdr.point_count) 
     {
         fprintf(stderr, "Failed to read interpolation table values into memory from %s\n", interp_table);
-        fclose(fd); free(flat_idx); free(x_frac); free(y_frac);
+        fclose(fd); free(flat_idx); free(x_frac); free(y_frac); free(grib_daily); free(grib_vals);
         return -1;
     }
     // Close interpolation table file
@@ -107,15 +114,19 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
 
     /*
     ** Loop through each filepath and:
-    ** 1) Open GRIB file
-    ** 2) Read GRIB data into memory
-    ** 3) Close GRIB file
-    ** 4) Ensure that the GRIB data dimensions match those indicated by the interpolation table header
-    ** 5) Loop through the interpolation table and calculate interpolated values for each point.
-    ** 6) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
+    ** 1) Create ecCodes handle from GRIB file
+    ** 2) Ensure that the GRIB data dimensions match those indicated by the interpolation table header
+    ** 3) Store GRIB values to array
+    ** 4) Delete ecCodes handle
+    ** 5) Check date coverage of GRIB data
+    ** 6) Sum sub-day data with previous loop's same-day data.
+    ** 7) Calculate interpolations on prior different-day data.
+    ** 8) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
     */
+    long last_date_utc = 0;
+
     for(int file_idx = 0; file_idx < file_count; file_idx++) {
-        // 1) Open GRIB file
+        // 1) Create ecCodes handle from GRIB file
         char * filepath = filepaths[file_idx];
         int grib_error = CODES_SUCCESS;
         size_t grib_point_count = 0;
@@ -123,86 +134,166 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         if(!grib_fd)
         {
             fprintf(stderr, "Failed to open grib file %s\n", filepath);
-            free(flat_idx); free(x_frac); free(y_frac);
+            free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
             return -1;
         }
         codes_handle *codes_hdl = codes_handle_new_from_file(NULL, grib_fd, PRODUCT_GRIB, &grib_error);
+        fclose(grib_fd); // File can be closed once handle is created
         if(!codes_hdl || grib_error != CODES_SUCCESS) {
             fprintf(stderr, "Error %d: ecCodes returned an error when creating codes handle %s\n", grib_error, filepath);
-            fclose(grib_fd); free(flat_idx); free(x_frac); free(y_frac);
+            free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
             return -1;
         }
 
-        // 2) Read GRIB data into memory
+        // 2) Ensure that the GRIB data dimensions match those indicated by the interpolation table header
         codes_get_size(codes_hdl, "values", &grib_point_count);
-        double *grib_vals = malloc(grib_point_count * sizeof(double));
+        if (grib_point_count != grib_expected_size) {
+            fprintf(stderr, "Point count mismatch: GRIB file %s has %zu points, interpolation table has %zu points\n", filepath, grib_point_count, grib_expected_size);
+            codes_handle_delete(codes_hdl);
+            free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
+            return -1;
+        }
+
+        // 3) Store GRIB values to array
         codes_get_double_array(codes_hdl, "values", grib_vals, &grib_point_count);
 
-        // 3) Close GRIB file
+        // 4) Delete ecCodes handle
         codes_handle_delete(codes_hdl);
-        fclose(grib_fd);
 
-        // 4) Ensure that the GRIB data dimensions match those indicated by the interpolation table header
-        size_t expected_grid = (size_t)interp_hdr.grib_dim_x * (size_t)interp_hdr.grib_dim_y;
-        if (grib_point_count != expected_grid) {
-            fprintf(stderr, "Point count mismatch: GRIB file %s has %zu points, interpolation table has %zu points\n", filepath, grib_point_count, expected_grid);
-            free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
+        // 5) Check date coverage of GRIB data
+        long coverage_hrs = 0;
+        long end_date_utc = 0;
+        long end_hour_utc = 0;
+        if(
+            codes_get_long(codes_hdl, "lengthOfTimeRange", &coverage_hrs) != 0 ||
+            codes_get_long(codes_hdl, "validityDate",      &end_date_utc) != 0 ||
+            codes_get_long(codes_hdl, "validityTime",      &end_hour_utc) != 0
+        ){
+            fprintf(stderr, "Couldn't get date or time from GRIB file %s\n", filepath);
+            free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
             return -1;
         }
 
-        // 5) Loop through the interpolation table and calculate interpolated values for each point.
-        double *interpolations = malloc(interp_hdr.point_count * sizeof(double));
-        for(uint32_t tbl_idx = 0; tbl_idx < interp_hdr.point_count; tbl_idx++) {
-            // Get values surrounding the interpolation point and calculate the bilinear interpolation
-            double x0y0 = grib_vals[flat_idx[tbl_idx]];
-            double x1y0 = grib_vals[flat_idx[tbl_idx] + 1];
-            double x0y1 = grib_vals[flat_idx[tbl_idx] + interp_hdr.grib_dim_x];
-            double x1y1 = grib_vals[flat_idx[tbl_idx] + interp_hdr.grib_dim_x + 1]; 
-            double grib_points[4] = {x0y0, x1y0, x0y1, x1y1};
-            double intrp_coefs[4] = {
-                (1 - x_frac[tbl_idx])*(1 - y_frac[tbl_idx]),
-                (x_frac[tbl_idx])*(1 - y_frac[tbl_idx]),
-                (1 - x_frac[tbl_idx])*(y_frac[tbl_idx]),
-                (x_frac[tbl_idx])*(y_frac[tbl_idx])
-            };
-            
-            // Coefficient sum
-            double coeff_sum = 0.0;
-            interpolations[tbl_idx] = 0;
-            for(int i = 0; i < 4; i++)
+        // Standardize date for hourly data
+        if(end_hour_utc > 1200 && coverage_hrs == 1)
+        {
+            struct tm curr_date = {0};
+            curr_date.tm_year = (int)(end_date_utc / 10000) - 1900;    // YYYYMMDD -> YYYY-1900
+            curr_date.tm_mon  = (int)((end_date_utc / 100) % 100) - 1; // YYYYMMDD -> YYYYMM -> MM - 1
+            curr_date.tm_mday = (int)(end_date_utc % 100) + 1;         // YYYYMMDD -> DD with consistent timezone (minutia between MRMS/StageIV)
+            // Cute rollover trick
+            time_t unix_sec = timegm(&curr_date);
+            gmtime_r(&unix_sec, &curr_date);
+            end_date_utc = (curr_date.tm_year + 1900) * 10000 + (curr_date.tm_mon + 1) * 100 + curr_date.tm_mday;
+        }
+
+        if(end_date_utc == last_date_utc) // Case where data is hourly and still in same day as the previous data
+        {
+            if(coverage_hrs == 24) // Previous date should never be the same if current coverage is 24 hours
             {
-                if(intrp_coefs[i] >= 0.0 && intrp_coefs[i] <= 1.0 &&
-                   grib_points[i] >= 0.0 && grib_points[i] < 1000.0)
+                fprintf(stderr, "Overlapping data period found in %s\n", filepath);
+                free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
+                return -1;
+            }
+            for(uint32_t i = 0; i < grib_point_count; i++)
+            {
+                if(grib_vals[i] > 0.0 && grib_vals[i] < 1000.0) // Simple bounds check
                 {
-                    coeff_sum += intrp_coefs[i];
-                    interpolations[tbl_idx] += grib_points[i]*intrp_coefs[i];
+                    // 6) Sum sub-day data with previous loop's same-date data.
+                    grib_daily[i] += grib_vals[i];
                 }
             }
-            if(coeff_sum < 0.01)
-            {
-                interpolations[tbl_idx] = NAN;
-            }
-            else
-            {
-                interpolations[tbl_idx] /= coeff_sum;
-            }
         }
+        else // Case where daily data resets
+        {
+            // 0 for last date signals that daily does not need to be saved
+            if(last_date_utc != 0 && file_idx > 0)
+            {
+                // Interpolate daily data and save to filepath binary with previous filename
+                if(bilinear_interp(grib_daily, filepaths[file_idx-1], flat_idx, x_frac, y_frac, &interp_hdr) < 0)
+                {
+                    fprintf(stderr, "Failed in bilinear interpolation for %s\n", filepaths[file_idx-1]);
+                    free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
+                    return -1;
+                }
+            }
 
-        // 6) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
-        char *bin_filepath = malloc(strlen(filepath) + strlen(".bin") + 1);
-        sprintf(bin_filepath, "%s.bin", filepath);
-        FILE *bin_fd = fopen(bin_filepath, "wb");
-        if (!bin_fd) {
-            fprintf(stderr, "Failed to create binary file %s\n", bin_filepath);
-            free(bin_filepath); free(grib_vals); free(interpolations);
-            free(flat_idx); free(x_frac); free(y_frac);
-            return -1;
+            // Switch daily and current grib pointers, store previous date
+            double * temp_ptr = grib_daily;
+            grib_daily = grib_vals;
+            grib_vals = temp_ptr;
+            last_date_utc = end_date_utc;
+
+            // If last index, calc/save last grib interpolation
+            if(file_idx >= file_count - 1)
+            {
+                if(bilinear_interp(grib_daily, filepaths[file_idx], flat_idx, x_frac, y_frac, &interp_hdr) < 0)
+                {
+                    fprintf(stderr, "Failed in bilinear interpolation for %s\n", filepaths[file_idx]);
+                    free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
+                    return -1;
+                }
+            }
         }
-        fwrite(interpolations, sizeof(double), interp_hdr.point_count, bin_fd);
-        fclose(bin_fd); free(bin_filepath); free(grib_vals); free(interpolations);
+        
     }
 
-    free(flat_idx); free(x_frac); free(y_frac);
+    free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
+
+    return 0;
+}
+
+int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float * x_frac, float * y_frac, INTERP_TBL_HDR * interp_hdr)
+{
+    // 7) Loop through the interpolation table and calculate interpolated values for each point.
+    double *interpolations = malloc(interp_hdr->point_count * sizeof(double));
+    for(uint32_t tbl_idx = 0; tbl_idx < interp_hdr->point_count; tbl_idx++) {
+        // Get values surrounding the interpolation point and calculate the bilinear interpolation
+        double x0y0 = grib[flat_idx[tbl_idx]];
+        double x1y0 = grib[flat_idx[tbl_idx] + 1];
+        double x0y1 = grib[flat_idx[tbl_idx] + interp_hdr->grib_dim_x];
+        double x1y1 = grib[flat_idx[tbl_idx] + interp_hdr->grib_dim_x + 1]; 
+        double grib_points[4] = {x0y0, x1y0, x0y1, x1y1};
+        double intrp_coefs[4] = {
+            (1 - x_frac[tbl_idx])*(1 - y_frac[tbl_idx]),
+            (x_frac[tbl_idx])*(1 - y_frac[tbl_idx]),
+            (1 - x_frac[tbl_idx])*(y_frac[tbl_idx]),
+            (x_frac[tbl_idx])*(y_frac[tbl_idx])
+        };
+        
+        // Coefficient sum
+        double coeff_sum = 0.0;
+        interpolations[tbl_idx] = 0;
+        for(int i = 0; i < 4; i++)
+        {
+            if(intrp_coefs[i] >= 0.0 && intrp_coefs[i] <= 1.0 &&
+                grib_points[i] >= 0.0 && grib_points[i] < 1000.0)
+            {
+                coeff_sum += intrp_coefs[i];
+                interpolations[tbl_idx] += grib_points[i]*intrp_coefs[i];
+            }
+        }
+        if(coeff_sum < 0.01)
+        {
+            interpolations[tbl_idx] = NAN;
+        }
+        else
+        {
+            interpolations[tbl_idx] /= coeff_sum;
+        }
+    }
+
+    // 8) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
+    char *bin_filepath = malloc(strlen(filepath) + strlen(".bin") + 1);
+    sprintf(bin_filepath, "%s.bin", filepath);
+    FILE *bin_fd = fopen(bin_filepath, "wb");
+    if (!bin_fd) {
+        fprintf(stderr, "Failed to create binary file %s\n", bin_filepath);
+        free(bin_filepath); free(interpolations); free(flat_idx); free(x_frac); free(y_frac);
+        return -1;
+    }
+    fwrite(interpolations, sizeof(double), interp_hdr->point_count, bin_fd);
+    fclose(bin_fd); free(bin_filepath); free(interpolations);
 
     return 0;
 }
