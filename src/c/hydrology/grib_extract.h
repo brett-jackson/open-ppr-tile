@@ -31,4 +31,6 @@ int main(int argc, char **argv);
 
 int task_precip_batch(char * interp_table, int file_count, char **filepaths);
 
+int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float * x_frac, float * y_frac, INTERP_TBL_HDR * interp_hdr);
+
 #endif
