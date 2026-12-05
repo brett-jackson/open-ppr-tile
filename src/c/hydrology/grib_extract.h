@@ -1,5 +1,5 @@
-#ifndef DRAINAGE_H
-#define DRAINAGE_H
+#ifndef GRIB_EXTRACT_H
+#define GRIB_EXTRACT_H
 
 #include <stdint.h>
 
@@ -27,7 +27,7 @@ typedef struct __attribute__((packed)) INTERP_POINT
     float    y_frac;
 } INTERP_POINT;
 
-int main(void);
+int main(int argc, char **argv);
 
 int task_precip_batch(char * interp_table, int file_count, char **filepaths);
 

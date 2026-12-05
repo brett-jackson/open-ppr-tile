@@ -1,7 +1,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <errno.h>
+#include <string.h>
+#include <math.h>
 #include <eccodes.h>
+#include "grib_extract.h"
 #include "saxton_rawls.h"
 #include "hooghoudt.h"
 
@@ -23,7 +27,7 @@ int main(int argc, char **argv)
                     fprintf(stderr, "Usage: %s %s <interp table> <file 1> <file 2> ... <file n>\n", argv[0], argv[1]);
                     return -1;
                 }
-                task_precip_batch(argv[2], argc - 3, &argv[3]);
+                return task_precip_batch(argv[2], argc - 3, &argv[3]);
             break;
         case COUNTY_HYDROLOGY:
             break;
@@ -43,7 +47,6 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     FILE *fd = fopen(interp_table, "r");
     if (!fd) {
         fprintf(stderr, "Failed to open interpolation table %s\n", interp_table);
-        fclose(fd);
         return -1;
     }
 
@@ -113,10 +116,18 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         char * filepath = filepaths[file_idx];
         int grib_error = CODES_SUCCESS;
         size_t grib_point_count = 0;
-        FILE *grib_fd = fopen(filepath, "rb");
+        FILE *grib_fd = fopen(filepath, "r");
+        if(!grib_fd)
+        {
+            fprintf(stderr, "Failed to open grib file %s\n", filepath);
+            free(flat_idx);
+            free(x_frac);
+            free(y_frac);
+            return -1;
+        }
         codes_handle *codes_hdl = codes_handle_new_from_file(NULL, grib_fd, PRODUCT_GRIB, &grib_error);
-        if (grib_error != CODES_SUCCESS) {
-            fprintf(stderr, "Error %d: ecCodes returned an error when creating codes handle %s\n", grib_error, path);
+        if(!codes_hdl! || grib_error != CODES_SUCCESS) {
+            fprintf(stderr, "Error %d: ecCodes returned an error when creating codes handle %s\n", grib_error, filepath);
             fclose(grib_fd);
             free(flat_idx);
             free(x_frac);
@@ -134,7 +145,8 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         fclose(grib_fd);
 
         // 4) Ensure that the GRIB data dimensions match those indicated by the interpolation table header
-        if(grib_point_count != interp_hdr.point_count) {
+        size_t expected_grid = (size_t)interp_hdr.grib_dim_x * (size_t)interp_hdr.grib_dim_y;
+        if (grib_point_count != expected_grid) {
             fprintf(stderr, "Point count mismatch: GRIB file %s has %zu points, interpolation table has %u points\n", filepath, grib_point_count, interp_hdr.point_count);
             free(grib_vals);
             free(flat_idx);
@@ -151,11 +163,34 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
             double x1y0 = grib_vals[flat_idx[tbl_idx] + 1];
             double x0y1 = grib_vals[flat_idx[tbl_idx] + interp_hdr.grib_dim_x];
             double x1y1 = grib_vals[flat_idx[tbl_idx] + interp_hdr.grib_dim_x + 1]; 
-
-            interpolations[tbl_idx] = (x0y0)*(1 - x_frac[tbl_idx])*(1 - y_frac[tbl_idx]) +
-                                         (x1y0)*(x_frac[tbl_idx])*(1 - y_frac[tbl_idx]) +
-                                         (x0y1)*(1 - x_frac[tbl_idx])*(y_frac[tbl_idx]) +
-                                         (x1y1)*(x_frac[tbl_idx])*(y_frac[tbl_idx]);
+            double grib_points = {x0y0, x1y0, x0y1, x1y1};
+            double intrp_coefs = {
+                (1 - x_frac[tbl_idx])*(1 - y_frac[tbl_idx]),
+                (x_frac[tbl_idx])*(1 - y_frac[tbl_idx]),
+                (1 - x_frac[tbl_idx])*(y_frac[tbl_idx]),
+                (x_frac[tbl_idx])*(y_frac[tbl_idx])
+            }
+            
+            // Coefficient sum
+            double coeff_sum = 0.0;
+            interpolations[tbl_idx] = 0;
+            for(int i = 0; i < 4; i++)
+            {
+                if(intrp_coefs[i] >= 0.0 && intrp_coefs[i] <= 1.0 &&
+                   grib_points[i] >= 0.0 && grib_points[i] < 1000.0)
+                {
+                    coeff_sum += intrp_coefs[i];
+                    interpolations[tbl_idx] += grib_points[i]*intrp_coefs[i];
+                }
+            }
+            if(coeff_sum < 0.01)
+            {
+                interpolations[tbl_idx] = NAN;
+            }
+            else
+            {
+                interpolations[tbl_idx] /= coeff_sum;
+            }
         }
 
         // 6) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
