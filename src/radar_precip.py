@@ -389,15 +389,20 @@ class EcCodesCropper:
             if gt == "regular_ll":
                 self._s_dbl(h, "latitudeOfLastGridPointInDegrees", plan["la2_new"])
                 self._s_dbl(h, "longitudeOfLastGridPointInDegrees", plan["lo2_new"])
-            try:
-                self._s_arr(h, "values", sub.ravel())
-            except RuntimeError:
-                # ecCodes grid_png can reject a constant-zero cropped field when
-                # the original CONUS message had a non-zero referenceValue (e.g. -3.0).
-                # Falling back to grid_simple preserves exact GRIB2 values (~180 bytes
-                # for constant fields).
+            flat = sub.ravel()
+            if flat.size > 0 and float(flat.min()) == float(flat.max()):
+                # ecCodes grid_png can emit an invalid empty-Section-7 message
+                # (bitsPerValue != 0 with section7Length == 5) or fail on constant
+                # cropped fields. Always pack constant fields as grid_simple
+                # (bitsPerValue = 0, ~179 bytes, cleanly readable by ecCodes).
                 self._s_str(h, "packingType", "grid_simple")
-                self._s_arr(h, "values", sub.ravel())
+                self._s_arr(h, "values", flat)
+            else:
+                try:
+                    self._s_arr(h, "values", flat)
+                except RuntimeError:
+                    self._s_str(h, "packingType", "grid_simple")
+                    self._s_arr(h, "values", flat)
             return self._get_message_bytes(h)
         finally:
             self.lib.codes_handle_delete(h)
