@@ -319,7 +319,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
 int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float * x_frac, float * y_frac, INTERP_TBL_HDR * interp_hdr)
 {
     // 7) Loop through the interpolation table and calculate interpolated values for each point.
-    double *interpolations = malloc(interp_hdr->point_count * sizeof(double));
+    uint16_t *interpolations = malloc(interp_hdr->point_count * sizeof(uint16_t)); // uint16_t to save file space
     if(!interpolations)
     {
         fprintf(stderr, "Failed to allocate interpolation array\n");
@@ -348,16 +348,16 @@ int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float *
                 grib_points[i] >= 0.0 && grib_points[i] < 1000.0)
             {
                 coeff_sum += intrp_coefs[i];
-                interpolations[tbl_idx] += grib_points[i]*intrp_coefs[i];
+                interpolations[tbl_idx] += (10*grib_points[i]*intrp_coefs[i]); // 10ths of mm
             }
         }
         if(coeff_sum < 0.01)
         {
-            interpolations[tbl_idx] = NAN;
+            interpolations[tbl_idx] = 0xFFFF; // max uint16 for NAN
         }
         else
         {
-            interpolations[tbl_idx] /= coeff_sum;
+            interpolations[tbl_idx] /= 10*coeff_sum; // 10ths of mm
         }
     }
 
@@ -383,7 +383,7 @@ int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float *
         free(bin_filepath); free(interpolations);
         return -1;
     }
-    
+
     fclose(bin_fd); free(bin_filepath); free(interpolations);
 
     return 0;
