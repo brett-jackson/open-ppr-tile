@@ -7,8 +7,16 @@ MRMS_SAMPLE <- "data/radar_precip/mrms_gaugecorr_01h/2015/05/GaugeCorr_QPE_01H_0
 STAGE4_GRIB1_OUT    <- "data/radar_precip/stage4_grib1_interp.bin"
 STAGE4_GRIB1_SAMPLE <- "data/radar_precip/stage4_24h/2002/ST4.2002040112.24h.grib"
 
-STAGE4_GRIB2_OUT   <- "data/radar_precip/stage4_grib2_interp.bin"
-STAGE4_GRIB2_SAMPLE<- "data/radar_precip/stage4_24h/2026/ST4.2026010112.24h.grib"
+STAGE4_GRIB2_OUT    <- "data/radar_precip/stage4_grib2_interp.bin"
+STAGE4_GRIB2_SAMPLE <- "data/radar_precip/stage4_24h/2026/ST4.2026010112.24h.grib"
+
+STAGE4_DIR         <- "data/radar_precip/stage4_24h"
+STAGE4_GRIB2_START <- "20200727"
+
+MRMS_GAUGE_DIR <- "data/radar_precip/mrms_gaugecorr_01h"
+MRMS_MULTI_DIR <- "data/radar_precip/mrms_multisensor_01h"
+
+INTERP_BINARY_ROOT <- "data/radar_precip/interp_binaries"
 
 # Create interpolation table from points and grib
 # Parameters:
@@ -78,4 +86,57 @@ build_grib_interpolation_table <- function(points, point_crs, grib_file, output)
     writeBin(as.integer(id), bin_file, size = 4)
     writeBin(as.numeric(px), bin_file, size = 4)
     writeBin(as.numeric(py), bin_file, size = 4)
+}
+
+# Batch dispatch for STAGEIV
+stage4_batch_listing <- function(dir = STAGE4_DIR, batch_size = 1000) {
+    # Get files recursively, extract dates from filenames
+    files <- sort(list.files(dir, pattern = "\\.grib$", recursive = TRUE, full.names = TRUE))
+    dates <- sub("^ST4\\.([0-9]{8}).*", "\\1", basename(files))
+
+    # Split files by grib format
+    grib1 <- files[dates < STAGE4_GRIB2_START]
+    grib2 <- files[dates >= STAGE4_GRIB2_START]
+
+    # Get batch listings
+    list(
+        grib1_files = split(grib1, (seq_along(grib1) - 1) %/% batch_size), 
+        grib2_files = split(grib2, (seq_along(grib2) - 1) %/% batch_size)
+    )
+}
+
+# Batch dispatch for MRMS
+mrms_batch_listing <- function(gauge_dir = MRMS_GAUGE_DIR, multi_dir = MRMS_MULTI_DIR, batch_days = 100) {
+    # Get files recursively, extract dates from filenames
+    files <- c(
+        sort(list.files(gauge_dir, pattern = "\\.grib2$", recursive = TRUE, full.names = TRUE)),
+        sort(list.files(multi_dir, pattern = "\\.grib2$", recursive = TRUE, full.names = TRUE))
+    )
+
+    # Get dates from filenames and apply UTC shift for hourly to match daily
+    datetime_match <- regmatches(basename(files), regexec("([0-9]{8})-([0-9]{4})", basename(files)))
+    days <- as.Date(vapply(datetime_match, `[`, "", 2), format = "%Y%m%d") # Get days from each match
+    time <- as.integer(vapply(datetime_match, `[`, "", 3)) # Get hours/minutes from each match
+    day_group <- days + as.integer(time > 1200) # Shift UTC date to group into new day
+
+    # Group days using new shifted days
+    day_idx <- match(day_group, unique(day_group)) - 1 # Find day boundaries and index them
+    split(files, day_idx %/% batch_days) # Allocate days to batches 
+}
+
+wrap_batches <- function(batch_list, interp_tbl, out_dir) {
+    lapply(batch_list, function(files) {
+        list(interp_tbl = interp_tbl, out_dir = out_dir, files = files)
+    })
+}
+
+package_batches <- function(out_dir = INTERP_BINARY_ROOT)
+{
+    stage4 <- stage4_batch_listing()
+    mrms <- mrms_batch_listing()
+    c(
+        wrap_batches(stage4$grib1_files, STAGE4_GRIB1_OUT, file.path(out_dir, "stage4")),
+        wrap_batches(stage4$grib2_files, STAGE4_GRIB2_OUT, file.path(out_dir, "stage4")),
+        wrap_batches(mrms,               MRMS_OUT,         file.path(out_dir, "mrms"))
+    )
 }
