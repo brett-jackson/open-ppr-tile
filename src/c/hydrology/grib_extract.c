@@ -134,10 +134,11 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     ** 7) Calculate interpolations on prior different-day data.
     ** 8) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
     */
-    long last_date_utc   = 0; // Track previously read date
-    long coverage_hrs    = 0; // Hours of coverage for a given GRIB
-    int  intra_day_count = 1; // Track number of readings from the current date
-    int  file_idx        = 0; // Current file index
+    long last_date_utc     = 0; // Track previously read date
+    long coverage_hrs      = 0; // Hours of coverage for a given GRIB
+    long last_coverage_hrs = 0; // Track coverage hours of previous file
+    int  intra_day_count   = 1; // Track number of readings from the current date
+    int  file_idx          = 0; // Current file index
     for(file_idx = 0; file_idx < file_count; file_idx++) {
         // 1) Create ecCodes handle from GRIB file
         char * filepath = filepaths[file_idx];
@@ -154,12 +155,19 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         fclose(grib_fd); // File can be closed once handle is created
         if(!codes_hdl || grib_error != CODES_SUCCESS) {
             fprintf(stderr, "Error %d: ecCodes returned an error when creating codes handle %s\n", grib_error, filepath);
+            codes_handle_delete(codes_hdl);
             free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
             return -1;
         }
 
         // 2) Ensure that the GRIB data dimensions match those indicated by the interpolation table header
-        codes_get_size(codes_hdl, "values", &grib_point_count);
+        if(codes_get_size(codes_hdl, "values", &grib_point_count) != CODES_SUCCESS)
+        {
+            fprintf(stderr, "Failed to get point count from GRIB\n");
+            codes_handle_delete(codes_hdl);
+            free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
+            return -1;
+        }
         if (grib_point_count != grib_expected_size) {
             fprintf(stderr, "Point count mismatch: GRIB file %s has %zu points, interpolation table has %zu points\n", filepath, grib_point_count, grib_expected_size);
             codes_handle_delete(codes_hdl);
@@ -168,45 +176,63 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         }
 
         // 3) Store GRIB values to array
-        codes_get_double_array(codes_hdl, "values", grib_vals, &grib_point_count);
+        if(codes_get_double_array(codes_hdl, "values", grib_vals, &grib_point_count) != CODES_SUCCESS)
+        {
+            fprintf(stderr, "Failed to store GRIB values to array\n");
+            codes_handle_delete(codes_hdl);
+            free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
+            return -1;
+        }
 
         // 4) Check date coverage of GRIB data
-        if(!codes_get_long(codes_hdl, "lengthOfTimeRange", &coverage_hrs))
+        last_coverage_hrs = coverage_hrs; // Hold onto this value to ensure continuity between sources
+        if(codes_get_long(codes_hdl, "lengthOfTimeRange", &coverage_hrs) != CODES_SUCCESS)
         {
+            // References: 
+            // https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp4-8.shtml
+            // https://www.nssl.noaa.gov/projects/mrms/operational/tables.php
+            // libeccodes
             long ed = 0;
             long tri = 0;
             long centre = 0;
             long disc = 0;
             long pc = 0;
             long pn = 0;
-            codes_get_long(codes_hdl, "editionNumber", &ed);
-            codes_get_long(codes_hdl, "timeRangeIndicator", &tri);
-            codes_get_long(codes_hdl, "centre", &centre);
-            codes_get_long(codes_hdl, "discipline", &disc);
-            codes_get_long(codes_hdl, "parameterCategory", &pc);
-            codes_get_long(codes_hdl, "parameterNumber", &pn);
-            if(ed == 1 && tri == 4)
+            long p1 = 0;
+            long p2 = 0;
+            codes_get_long(codes_hdl, "editionNumber", &ed); // First edition
+            codes_get_long(codes_hdl, "timeRangeIndicator", &tri); // 4 = Accumulation (reference time + P1 to reference time + P2) product considered valid at reference time + P2
+            codes_get_long(codes_hdl, "centre", &centre);   // 161 for US NOAA Office of Oceanic and Atmospheric Research, 7 for NCEP
+            codes_get_long(codes_hdl, "discipline", &disc); // 209 for MRMS
+            codes_get_long(codes_hdl, "parameterCategory", &pc); // 6 for multisensor or radar meas.
+            codes_get_long(codes_hdl, "parameterNumber", &pn); // MultiSensor_QPE_01H_Pass2 = 37, GaugeCorr_QPE_01H = 9 (legacy)
+            codes_get_long(codes_hdl, "P1", &p1); // Accumulation reference time 1
+            codes_get_long(codes_hdl, "P2", &p2); // Accumulation reference time 2
+            if(ed == 1 && tri == 4 && (p2 - p1) > 0 && (p2-p1) <= 24) // Accumulation flags and time period
             {
-                coverage_hrs = 24;
+                coverage_hrs = p2-p1;
+
             }
-            else if(centre == 161 && disc == 209 && pc == 6 && (pn == 9 || pn == 37)) // Horrible but functional
+            else if(centre == 161 && disc == 209 && pc == 6 && (pn == 9 || pn == 37)) // Horrible but functional way to ensure GaugeCorr_QPE_01H or MultiSensor_QPE_01H_Pass2
             {
                 coverage_hrs = 1;
             }
             else
             {
                 fprintf(stderr, "Couldn't decipher GRIB file time resolution for %s\n", filepath);
+                codes_handle_delete(codes_hdl);
                 free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
                 return -1;
             }
         }
-        long end_date_utc = 0;
-        long end_hour_utc = 0;
+        long curr_date_utc = 0;
+        long curr_hour_utc = 0;
         if(
-            codes_get_long(codes_hdl, "validityDate", &end_date_utc) != 0 ||
-            codes_get_long(codes_hdl, "validityTime", &end_hour_utc) != 0
+            codes_get_long(codes_hdl, "validityDate", &curr_date_utc) != CODES_SUCCESS ||
+            codes_get_long(codes_hdl, "validityTime", &curr_hour_utc) != CODES_SUCCESS
         ){
             fprintf(stderr, "Couldn't get date or time from GRIB file %s\n", filepath);
+            codes_handle_delete(codes_hdl);
             free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
             return -1;
         }
@@ -215,19 +241,19 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         codes_handle_delete(codes_hdl);
 
         // Standardize date for hourly data
-        if(end_hour_utc > 1200 && coverage_hrs == 1)
+        if(curr_hour_utc > 1200 && coverage_hrs == 1)
         {
             struct tm curr_date = {0};
-            curr_date.tm_year = (int)(end_date_utc / 10000) - 1900;    // YYYYMMDD -> YYYY-1900
-            curr_date.tm_mon  = (int)((end_date_utc / 100) % 100) - 1; // YYYYMMDD -> YYYYMM -> MM - 1
-            curr_date.tm_mday = (int)(end_date_utc % 100) + 1;         // YYYYMMDD -> DD with consistent timezone (minutia between MRMS/StageIV)
+            curr_date.tm_year = (int)(curr_date_utc / 10000) - 1900;    // YYYYMMDD -> YYYY-1900
+            curr_date.tm_mon  = (int)((curr_date_utc / 100) % 100) - 1; // YYYYMMDD -> YYYYMM -> MM - 1
+            curr_date.tm_mday = (int)(curr_date_utc % 100) + 1;         // YYYYMMDD -> DD with consistent timezone (minutia between MRMS/StageIV)
             // Cute rollover trick
             time_t unix_sec = timegm(&curr_date);
             gmtime_r(&unix_sec, &curr_date);
-            end_date_utc = (curr_date.tm_year + 1900) * 10000 + (curr_date.tm_mon + 1) * 100 + curr_date.tm_mday;
+            curr_date_utc = (curr_date.tm_year + 1900) * 10000 + (curr_date.tm_mon + 1) * 100 + curr_date.tm_mday;
         }
 
-        if(end_date_utc == last_date_utc) // Case where data is hourly and still in same day as the previous data
+        if(curr_date_utc == last_date_utc) // Case where data is hourly and still in same day as the previous data
         {
             if(coverage_hrs == 24) // Previous date should never be the same if current coverage is 24 hours
             {
@@ -238,7 +264,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
             // 6) Sum sub-day data with previous loop's same-date data.
             for(uint32_t i = 0; i < grib_point_count; i++)
             {
-                if(grib_vals[i] > 0.0 && grib_vals[i] < 1000.0) // Simple bounds check
+                if(grib_vals[i] >= 0.0 && grib_vals[i] < 1000.0) // Simple bounds check
                 {
                     grib_daily[i] += grib_vals[i];
                 }
@@ -254,7 +280,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
         {
             // 0 for last date signals that daily does not need to be saved
             // Also, the intra_day_count is used here to exclude dates with missing hours
-            if(last_date_utc != 0 && file_idx > 0 && !(coverage_hrs == 1 && intra_day_count < 24))
+            if(last_date_utc != 0 && file_idx > 0 && !(last_coverage_hrs == 1 && intra_day_count < 24))
             {
                 // Interpolate daily data and save to filepath binary with previous filename
                 if(bilinear_interp(grib_daily, filepaths[file_idx-1], flat_idx, x_frac, y_frac, &interp_hdr) < 0)
@@ -270,16 +296,16 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
             {
                 grib_daily[i] = (grib_vals[i] >= 0.0 && grib_vals[i] < 1000.0) ? grib_vals[i] : NAN; // Filter invalid data, NAN will propagate nicely
             }
-            // Reset number of readings from this day
-            intra_day_count = 1;
+            last_date_utc = curr_date_utc; // Set last date to this loop's date 
+            intra_day_count = 1; // Reset number of readings from this day
         }
     }
     // Save last file if data is present and complete
     if((last_date_utc != 0) && !(coverage_hrs == 1 && intra_day_count < 24))
     {
-        if(bilinear_interp(grib_daily, filepaths[file_idx], flat_idx, x_frac, y_frac, &interp_hdr) < 0)
+        if(bilinear_interp(grib_daily, filepaths[file_count - 1], flat_idx, x_frac, y_frac, &interp_hdr) < 0)
         {
-            fprintf(stderr, "Failed in bilinear interpolation for %s\n", filepaths[file_idx]);
+            fprintf(stderr, "Failed in bilinear interpolation for %s\n", filepaths[file_count - 1]);
             free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
             return -1;
         }
@@ -340,6 +366,7 @@ int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float *
     if(!bin_filepath)
     {
         fprintf(stderr, "Failed to allocate binary filepath\n");
+        free(interpolations);
         return -1;
     }
     sprintf(bin_filepath, "%s.bin", filepath);
@@ -349,7 +376,14 @@ int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float *
         free(bin_filepath); free(interpolations);
         return -1;
     }
-    fwrite(interpolations, sizeof(double), interp_hdr->point_count, bin_fd);
+
+    if(fwrite(interpolations, sizeof(double), interp_hdr->point_count, bin_fd) <= 0)
+    {
+        fprintf(stderr, "Failed to write to binary file %s\n", bin_filepath);
+        free(bin_filepath); free(interpolations);
+        return -1;
+    }
+    
     fclose(bin_fd); free(bin_filepath); free(interpolations);
 
     return 0;
