@@ -8,5 +8,8 @@ double snow_melt(double min_temp_deg_C, double max_temp_deg_C, double melt_thres
 
 double precip_balance(double precip_mm, double * snow_water_eq_mm, double min_temp_deg_C, double max_temp_deg_C, double melt_threshold_deg_C, double melt_factor);
 
-double surface_water(double liquid_water_in, double a_horiz_vol_water_init, double c_horiz_vol_water_init);
+double surface_water(double liquid_water_in, double surface_water_table, double subsurface_water_table);
+
+// Luo et al. (2012)
+double percolation();
 #endif
