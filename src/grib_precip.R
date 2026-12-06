@@ -4,14 +4,18 @@ library(terra)
 MRMS_OUT    <- "data/radar_precip/mrms_interp.bin"
 MRMS_SAMPLE <- "data/radar_precip/mrms_gaugecorr_01h/2015/05/GaugeCorr_QPE_01H_00.00_20150506-200000.grib2"
 
-STAGE4_GRIB1_OUT    <- "data/radar_precip/stage4_grib1_interp.bin"
-STAGE4_GRIB1_SAMPLE <- "data/radar_precip/stage4_24h/2002/ST4.2002040112.24h.grib"
+STAGE4_GRIB1A_OUT    <- "data/radar_precip/stage4_grib1a_interp.bin"
+STAGE4_GRIB1A_SAMPLE <- "data/radar_precip/stage4_24h/2002/ST4.2002040112.24h.grib"
+
+STAGE4_GRIB1B_OUT    <- "data/radar_precip/stage4_grib1b_interp.bin"
+STAGE4_GRIB1B_SAMPLE <- "data/radar_precip/stage4_24h/2004/ST4.2004051112.24h.grib"
 
 STAGE4_GRIB2_OUT    <- "data/radar_precip/stage4_grib2_interp.bin"
 STAGE4_GRIB2_SAMPLE <- "data/radar_precip/stage4_24h/2026/ST4.2026010112.24h.grib"
 
-STAGE4_DIR         <- "data/radar_precip/stage4_24h"
-STAGE4_GRIB2_START <- "20200727"
+STAGE4_DIR          <- "data/radar_precip/stage4_24h"
+STAGE4_GRIB1B_START <- "20040511"
+STAGE4_GRIB2_START  <- "20200727"
 
 MRMS_GAUGE_DIR <- "data/radar_precip/mrms_gaugecorr_01h"
 MRMS_MULTI_DIR <- "data/radar_precip/mrms_multisensor_01h"
@@ -94,14 +98,16 @@ stage4_batch_listing <- function(dir = STAGE4_DIR, batch_size = 1000) {
     files <- sort(list.files(dir, pattern = "\\.grib$", recursive = TRUE, full.names = TRUE))
     dates <- sub("^ST4\\.([0-9]{8}).*", "\\1", basename(files))
 
-    # Split files by grib format
-    grib1 <- files[dates < STAGE4_GRIB2_START]
-    grib2 <- files[dates >= STAGE4_GRIB2_START]
+    # Split files by grib grid/format
+    grib1a <- files[dates < STAGE4_GRIB1B_START]
+    grib1b <- files[dates >= STAGE4_GRIB1B_START & dates < STAGE4_GRIB2_START]
+    grib2  <- files[dates >= STAGE4_GRIB2_START]
 
     # Get batch listings
     list(
-        grib1_files = split(grib1, (seq_along(grib1) - 1) %/% batch_size), 
-        grib2_files = split(grib2, (seq_along(grib2) - 1) %/% batch_size)
+        grib1a_files = split(grib1a, (seq_along(grib1a) - 1) %/% batch_size),
+        grib1b_files = split(grib1b, (seq_along(grib1b) - 1) %/% batch_size),
+        grib2_files  = split(grib2,  (seq_along(grib2)  - 1) %/% batch_size)
     )
 }
 
@@ -135,8 +141,9 @@ package_batches <- function(out_dir = INTERP_BINARY_ROOT)
     stage4 <- stage4_batch_listing()
     mrms <- mrms_batch_listing()
     c(
-        wrap_batches(stage4$grib1_files, STAGE4_GRIB1_OUT, file.path(out_dir, "stage4")),
-        wrap_batches(stage4$grib2_files, STAGE4_GRIB2_OUT, file.path(out_dir, "stage4")),
-        wrap_batches(mrms,               MRMS_OUT,         file.path(out_dir, "mrms"))
+        wrap_batches(stage4$grib1a_files, STAGE4_GRIB1A_OUT, file.path(out_dir, "stage4")),
+        wrap_batches(stage4$grib1b_files, STAGE4_GRIB1B_OUT, file.path(out_dir, "stage4")),
+        wrap_batches(stage4$grib2_files,  STAGE4_GRIB2_OUT,  file.path(out_dir, "stage4")),
+        wrap_batches(mrms,                MRMS_OUT,          file.path(out_dir, "mrms"))
     )
 }

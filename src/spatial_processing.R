@@ -72,9 +72,10 @@ print("Daymet precip data loaded.")
 # Build interpolation tables for MRMS and Stage IV
 print("Building interpolation tables for MRMS and Stage IV.")
 qtr_pts <- data.frame(x = quarters$cx, y = quarters$cy)
-build_grib_interpolation_table(qtr_pts, "EPSG:5070", MRMS_SAMPLE,         MRMS_OUT)
-build_grib_interpolation_table(qtr_pts, "EPSG:5070", STAGE4_GRIB1_SAMPLE, STAGE4_GRIB1_OUT)
-build_grib_interpolation_table(qtr_pts, "EPSG:5070", STAGE4_GRIB2_SAMPLE, STAGE4_GRIB2_OUT)
+build_grib_interpolation_table(qtr_pts, "EPSG:5070", MRMS_SAMPLE,          MRMS_OUT)
+build_grib_interpolation_table(qtr_pts, "EPSG:5070", STAGE4_GRIB1A_SAMPLE, STAGE4_GRIB1A_OUT)
+build_grib_interpolation_table(qtr_pts, "EPSG:5070", STAGE4_GRIB1B_SAMPLE, STAGE4_GRIB1B_OUT)
+build_grib_interpolation_table(qtr_pts, "EPSG:5070", STAGE4_GRIB2_SAMPLE,  STAGE4_GRIB2_OUT)
 print("Built interpolation tables.")
 
 # Build C functions
