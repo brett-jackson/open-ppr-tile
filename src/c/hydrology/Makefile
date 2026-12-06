@@ -1,5 +1,5 @@
 CC := gcc
-CFLAGS := -Wall -Wextra -std=c11
+CFLAGS := -Wall -Wextra -std=c11 -O2
 
 # Automatically find all .c files in the current directory
 SRCS := $(wildcard *.c)

@@ -71,9 +71,10 @@ print("Daymet precip data loaded.")
 
 # Build interpolation tables for MRMS and Stage IV
 print("Building interpolation tables for MRMS and Stage IV.")
-build_grib_interpolation_table(grid_points, "EPSG:5070", MRMS_SAMPLE,         MRMS_OUT)
-build_grib_interpolation_table(grid_points, "EPSG:5070", STAGE4_GRIB1_SAMPLE, STAGE4_GRIB1_OUT)
-build_grib_interpolation_table(grid_points, "EPSG:5070", STAGE4_GRIB2_SAMPLE, STAGE4_GRIB2_OUT)
+qtr_pts <- data.frame(x = quarters$cx, y = quarters$cy)
+build_grib_interpolation_table(qtr_pts, "EPSG:5070", MRMS_SAMPLE,         MRMS_OUT)
+build_grib_interpolation_table(qtr_pts, "EPSG:5070", STAGE4_GRIB1_SAMPLE, STAGE4_GRIB1_OUT)
+build_grib_interpolation_table(qtr_pts, "EPSG:5070", STAGE4_GRIB2_SAMPLE, STAGE4_GRIB2_OUT)
 print("Built interpolation tables.")
 
 # Build C functions
@@ -85,12 +86,12 @@ for (d in unique(vapply(batches, `[[`, "", "out_dir"))) { # Create directories
     dir.create(d, recursive = TRUE, showWarnings = FALSE)
 }
 
-exec_file <- "src/c/hydrology/grib_extract"  # match your Makefile target name
+exec_file <- "src/c/hydrology/hydrology_task.bin"  # match your Makefile target name
 status_codes <- unlist(mclapply(batches, function(b) {
     system2(exec_file, c("1", b$interp_tbl, b$out_dir, b$files))
 }, mc.cores = 8))
 
-if (any(statuses != 0)) stop("At least one batch failed.")
+if (any(status_codes != 0)) stop("At least one batch failed.")
 
 # Load 3DEP data
 print("Loading 3DEP data.")
