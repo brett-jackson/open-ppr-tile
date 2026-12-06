@@ -3,6 +3,7 @@ source("src/usda_cdl.R")
 source("src/gnatsgo_nrcs.R")
 source("src/daymet.R")
 source("src/terrain_3dep.R")
+library(parallel)
 
 # Check available cache/files
 counties_5070 <- st_read("data/counties_5070.geojson", quiet = TRUE)
@@ -76,7 +77,20 @@ build_grib_interpolation_table(grid_points, "EPSG:5070", STAGE4_GRIB2_SAMPLE, ST
 print("Built interpolation tables.")
 
 # Build C functions
-c_build <- system2("make",args = c("-C","/src/c/hydrology/"),stdout = TRUE)
+c_build <- system2("make",args = c("-C","src/c/hydrology/"),stdout = TRUE)
+
+# Batch GRIB files and create interpolated precip
+batches <- package_batches()
+for (d in unique(vapply(batches, `[[`, "", "out_dir"))) { # Create directories
+    dir.create(d, recursive = TRUE, showWarnings = FALSE)
+}
+
+exec_file <- "src/c/hydrology/grib_extract"  # match your Makefile target name
+status_codes <- unlist(mclapply(batches, function(b) {
+    system2(exec_file, c("1", b$interp_tbl, b$out_dir, b$files))
+}, mc.cores = 8))
+
+if (any(statuses != 0)) stop("At least one batch failed.")
 
 # Load 3DEP data
 print("Loading 3DEP data.")
