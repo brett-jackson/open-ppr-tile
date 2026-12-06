@@ -23,11 +23,11 @@ int main(int argc, char **argv)
     }
     switch (atoi(argv[1])) {
         case PRECIP_BATCH:
-                if (argc < 4) {
-                    fprintf(stderr, "Usage: %s %s <interp table> <file 1> <file 2> ... <file n>\n", argv[0], argv[1]);
+                if (argc < 5) {
+                    fprintf(stderr, "Usage: %s %s <interp table> <output dir> <file 1> <file 2> ... <file n>\n", argv[0], argv[1]);
                     return -1;
                 }
-                return task_precip_batch(argv[2], argc - 3, &argv[3]);
+                return task_precip_batch(argv[2], argc - 4, &argv[4], argv[3]);
             break;
         case COUNTY_HYDROLOGY:
             break;
@@ -44,8 +44,23 @@ int main(int argc, char **argv)
 /*
 ** NOTE: All hourly data for the same day/source MUST be passed contiguously in filepaths
 */
-int task_precip_batch(char * interp_table, int file_count, char **filepaths)
+int task_precip_batch(char * interp_table, int file_count, char **filepaths, char* out_dir)
 {
+    // Static outfile for ease of use
+    char outfile[OUT_PATH_MAX] = {0};
+    size_t outdir_len = strnlen(out_dir, OUT_PATH_MAX/2);
+    if(outdir_len >= OUT_PATH_MAX/2 || outdir_len == 0)
+    {
+        fprintf(stderr, "Bad output directory string\n");
+        return -1;
+    }
+    strcpy(&outfile[0],out_dir); // Already checked length for safety
+    if(outfile[outdir_len-1] != '/')
+    {
+        outfile[outdir_len] = '/';
+        outdir_len++;
+    }
+
     // Read interpolation table
     FILE *fd = fopen(interp_table, "rb");
     if (!fd) {
@@ -283,9 +298,10 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
             if(last_date_utc != 0 && file_idx > 0 && !(last_coverage_hrs == 1 && intra_day_count < 24))
             {
                 // Interpolate daily data and save to filepath binary with previous filename
-                if(bilinear_interp(grib_daily, filepaths[file_idx-1], flat_idx, x_frac, y_frac, &interp_hdr) < 0)
+                snprintf(&outfile[outdir_len], sizeof(outfile) - outdir_len, "%ld.bin", last_date_utc);
+                if(bilinear_interp(grib_daily, &outfile[0], flat_idx, x_frac, y_frac, &interp_hdr) < 0)
                 {
-                    fprintf(stderr, "Failed in bilinear interpolation for %s\n", filepaths[file_idx-1]);
+                    fprintf(stderr, "Failed in bilinear interpolation for %s\n", &outfile[0]);
                     free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
                     return -1;
                 }
@@ -303,9 +319,10 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     // Save last file if data is present and complete
     if((last_date_utc != 0) && !(coverage_hrs == 1 && intra_day_count < 24))
     {
-        if(bilinear_interp(grib_daily, filepaths[file_count - 1], flat_idx, x_frac, y_frac, &interp_hdr) < 0)
+        snprintf(&outfile[outdir_len], sizeof(outfile) - outdir_len, "%ld.bin", last_date_utc);
+        if(bilinear_interp(grib_daily, &outfile[0], flat_idx, x_frac, y_frac, &interp_hdr) < 0)
         {
-            fprintf(stderr, "Failed in bilinear interpolation for %s\n", filepaths[file_count - 1]);
+            fprintf(stderr, "Failed in bilinear interpolation for %s\n", &outfile[0]);
             free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
             return -1;
         }
@@ -316,7 +333,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths)
     return 0;
 }
 
-int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float * x_frac, float * y_frac, INTERP_TBL_HDR * interp_hdr)
+int bilinear_interp(double * grib, char * outfile, uint32_t * flat_idx, float * x_frac, float * y_frac, INTERP_TBL_HDR * interp_hdr)
 {
     // 7) Loop through the interpolation table and calculate interpolated values for each point.
     uint16_t *interpolations = malloc(interp_hdr->point_count * sizeof(uint16_t)); // uint16_t to save file space
@@ -341,14 +358,14 @@ int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float *
         
         // Coefficient sum
         double coeff_sum = 0.0;
-        interpolations[tbl_idx] = 0;
+        double interp_val = 0.0;
         for(int i = 0; i < 4; i++)
         {
             if(intrp_coefs[i] >= 0.0 && intrp_coefs[i] <= 1.0 &&
                 grib_points[i] >= 0.0 && grib_points[i] < 1000.0)
             {
                 coeff_sum += intrp_coefs[i];
-                interpolations[tbl_idx] += (10*grib_points[i]*intrp_coefs[i]); // 10ths of mm
+                interp_val += grib_points[i] * intrp_coefs[i];
             }
         }
         if(coeff_sum < 0.01)
@@ -357,34 +374,27 @@ int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float *
         }
         else
         {
-            interpolations[tbl_idx] /= 10*coeff_sum; // 10ths of mm
+            // Convert to 10ths of mm uint16 from double
+            interpolations[tbl_idx] = lround((interp_val / coeff_sum) * 10.0);
         }
     }
 
-    // 8) Save interpolated values to a binary file with same name as GRIB file but with .bin extension
-    char *bin_filepath = malloc(strlen(filepath) + strlen(".bin") + 1);
-    if(!bin_filepath)
-    {
-        fprintf(stderr, "Failed to allocate binary filepath\n");
+    // 8) Save interpolated values to a binary file
+    FILE *bin_fd = fopen(outfile, "wb");
+    if (!bin_fd) {
+        fprintf(stderr, "Failed to create binary file %s\n", outfile);
         free(interpolations);
         return -1;
     }
-    sprintf(bin_filepath, "%s.bin", filepath);
-    FILE *bin_fd = fopen(bin_filepath, "wb");
-    if (!bin_fd) {
-        fprintf(stderr, "Failed to create binary file %s\n", bin_filepath);
-        free(bin_filepath); free(interpolations);
-        return -1;
-    }
 
-    if(fwrite(interpolations, sizeof(double), interp_hdr->point_count, bin_fd) <= 0)
+    if(fwrite(interpolations, sizeof(uint16_t), interp_hdr->point_count, bin_fd) != interp_hdr->point_count)
     {
-        fprintf(stderr, "Failed to write to binary file %s\n", bin_filepath);
-        free(bin_filepath); free(interpolations);
+        fprintf(stderr, "Failed to write to binary file %s\n", outfile);
+        fclose(bin_fd); free(interpolations);
         return -1;
     }
 
-    fclose(bin_fd); free(bin_filepath); free(interpolations);
+    fclose(bin_fd); free(interpolations);
 
     return 0;
 }

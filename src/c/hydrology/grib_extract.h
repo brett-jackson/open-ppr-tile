@@ -5,7 +5,7 @@
 
 #define START_DATE "2002-05-01"
 #define END_DATE   "2024-12-31"
-
+#define OUT_PATH_MAX 1024
 typedef enum TASK_TYPE
 {
     NONE,
@@ -29,8 +29,8 @@ typedef struct __attribute__((packed)) INTERP_POINT
 
 int main(int argc, char **argv);
 
-int task_precip_batch(char * interp_table, int file_count, char **filepaths);
+int task_precip_batch(char * interp_table, int file_count, char **filepaths, char* out_dir);
 
-int bilinear_interp(double * grib, char * filepath, uint32_t * flat_idx, float * x_frac, float * y_frac, INTERP_TBL_HDR * interp_hdr);
+int bilinear_interp(double * grib, char * outfile, uint32_t * flat_idx, float * x_frac, float * y_frac, INTERP_TBL_HDR * interp_hdr);
 
 #endif
