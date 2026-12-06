@@ -5,6 +5,7 @@
 #include <string.h>
 #include <math.h>
 #include <eccodes.h>
+#include <unistd.h>
 #include "grib_extract.h"
 #include "saxton_rawls.h"
 #include "hooghoudt.h"
@@ -155,6 +156,11 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths, cha
     int  intra_day_count   = 1; // Track number of readings from the current date
     int  file_idx          = 0; // Current file index
     for(file_idx = 0; file_idx < file_count; file_idx++) {
+        // Status updates
+        if(file_idx % (file_count / 4) == 0)
+        {
+            printf("%d: %d percent finished with batch.\n",getpid(), (100 * file_idx) / file_count);
+        }
         // 1) Create ecCodes handle from GRIB file
         char * filepath = filepaths[file_idx];
         int grib_error = CODES_SUCCESS;
@@ -193,7 +199,7 @@ int task_precip_batch(char * interp_table, int file_count, char **filepaths, cha
         // 3) Store GRIB values to array
         if(codes_get_double_array(codes_hdl, "values", grib_vals, &grib_point_count) != CODES_SUCCESS)
         {
-            fprintf(stderr, "Failed to store GRIB values to array\n");
+            fprintf(stderr, "Failed to store GRIB values to array (%s)\n",filepath);
             codes_handle_delete(codes_hdl);
             free(grib_daily); free(grib_vals); free(flat_idx); free(x_frac); free(y_frac);
             return -1;
