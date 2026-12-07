@@ -32,6 +32,8 @@ void process_precipitation(soil_column_state * soil_state, weather_timestep * we
     if(weather->mean_temp_degC <= 0.0) // All precip in freezing mean daily temperatures added as snow water equivalent
     {
         soil_state->snow_water_eq_mm += weather->precip_mm;
+        soil_state->snow_water_eq_mm += soil_state->surface_water_mm; // Freeze surface water
+        soil_state->surface_water_mm = 0.0;
     }
     else // Mean temp greater than 0.0
     {
@@ -80,11 +82,46 @@ void process_infiltration(soil_column_state * soil_state, zone_parameters * zone
     soil_state->surface_water_mm += excess_water_mm;
 }
 
-// After Luo et al. (2012)
 // I would love to use Richards' equation for this, but it isn't justified by the time resolution (even at 1 hour probably)
-void process_percolation(soil_column_state * soil_state, zone_parameters * zone_params)
+// Process water above field capacity
+void process_percolation(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params)
 {
-    //
+    // Short circuit if frozen, for now
+    if(weather->mean_temp_degC <= 0.0) return;
+    for(uint8_t zone = 0; zone < zone_params->zone_count; zone++)
+    {
+        // Get zone height, mm
+        int zone_height_mm = zone_params->lower_depth_mm[zone] - zone_params->upper_depth_mm[zone];
+        if(zone_height_mm <= 0)
+        {
+            fprintf(stderr, "Error: zone height must be positive\n");
+            return;
+        }
+        // Get water in excess of field capacity for zone
+        double field_cap_mm = zone_params->v_field_cap[zone] * zone_height_mm;
+        double drainable_mm = fmax(0.0, soil_state->zone_water_mm[zone] - field_cap_mm);
+        // Get day's worth of drainage from Neitsch et al., 2011
+        double sat_cap_mm   = zone_params->v_saturated[zone] * zone_height_mm;
+        double travel_hrs   = (sat_cap_mm - field_cap_mm) / zone_params->k_saturated[zone];
+        double drainage_mm  = drainable_mm * (1 - exp( floor(-24.0 / fmin(1.0, travel_hrs)) )); // fmin to prevent divide by tiny number
+        // Process percolation out of zone
+        if(zone + 1 < zone_params->zone_count)
+        {
+            // Find how much drainage the next zone can accept
+            int next_zone_height_mm = zone_params->lower_depth_mm[zone + 1] - zone_params->upper_depth_mm[zone + 1];
+            double nextsat_cap_mm   = zone_params->v_saturated[zone + 1] * next_zone_height_mm;
+            double chargeable_mm    = nextsat_cap_mm - soil_state->zone_water_mm[zone + 1];
+            // Perform the percolation
+            double percolate_mm = fmin(drainage_mm,chargeable_mm); // Amount that percolates
+            soil_state->zone_water_mm[zone]     -= percolate_mm;   // Percolate out of current zone
+            soil_state->zone_water_mm[zone + 1] += percolate_mm;   // Percolate into next zone
+        } 
+        else // Deep drainage into glacial till or whatnot
+        {
+
+        }
+    }
+
 }
 
 // Process and update soil column state for current timestep
@@ -94,8 +131,8 @@ void process_water_state(soil_column_state * soil_state, weather_timestep * weat
     // Ordering is NOT commutative
     process_snow_melt(soil_state, weather, MELT_THRESH, MELT_FACTOR);
     process_precipitation(soil_state, weather);
-    process_infiltration(soil_state, zone_params); // NOTE: current model cannot have 
-    process_percolation(soil_state, zone_params);
+    process_infiltration(soil_state, zone_params); // Only occurs with standing water (non-freezing)
+    process_percolation(soil_state, weather, zone_params);
 
     // Remove runoff here, since it is more visible in case we want to do something with it later
     soil_state->surface_water_mm = 0.0;
