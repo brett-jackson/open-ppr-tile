@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <math.h>
+#include <stdbool.h> 
 
 // Calculate daily snow melt in mm
 void process_snow_melt(soil_column_state * soil_state, weather_timestep * weather, double melt_threshold_deg_C, double melt_factor)
@@ -111,8 +112,8 @@ void process_percolation(soil_column_state * soil_state, weather_timestep * weat
         {
             // Find how much drainage the next zone can accept
             int next_zone_height_mm = zone_params->lower_depth_mm[zone + 1] - zone_params->upper_depth_mm[zone + 1];
-            double nextsat_cap_mm   = zone_params->v_saturated[zone + 1] * next_zone_height_mm;
-            double chargeable_mm    = fmax(0.0, nextsat_cap_mm - soil_state->zone_water_mm[zone + 1]);
+            double next_sat_cap_mm  = zone_params->v_saturated[zone + 1] * next_zone_height_mm;
+            double chargeable_mm    = fmax(0.0, next_sat_cap_mm - soil_state->zone_water_mm[zone + 1]);
             // Perform the percolation
             double percolate_mm = fmin(drainage_mm,chargeable_mm); // Amount that percolates
             soil_state->zone_water_mm[zone]     -= percolate_mm;   // Percolate out of current zone
@@ -128,8 +129,24 @@ void process_percolation(soil_column_state * soil_state, weather_timestep * weat
 
 }
 
+// Use Hooghoudt to find tile effect
+void process_tile_drainage(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params)
+{
+    // Short circuit if frozen, for now
+    if(weather->mean_temp_degC <= 0.0) return;
+    // Find water table depth in last zone
+    uint8_t drain_zone_idx = zone_params->zone_count - 1;
+    int zone_height_mm  = zone_params->lower_depth_mm[drain_zone_idx] - zone_params->upper_depth_mm[drain_zone_idx];
+    double field_cap_mm = zone_params->v_field_cap[drain_zone_idx] * zone_height_mm;
+    double water_tbl_mm = fmax(0.0, soil_state->zone_water_mm[drain_zone_idx] - field_cap_mm); 
+    double tbl_depth_mm = (zone_height_mm - water_tbl_mm) + zone_params->upper_depth_mm[drain_zone_idx];
+    double hydr_head_mm = TILE_DEPTH - tbl_depth_mm;
+    // double flow_rate    = 8 * zone_params->k_saturated[drain_zone_idx] * 
+    // Q = 8 Kb d (Dd - Dw) + 4 Ka (Dd - Dw)2 / L
+}
+
 // Process and update soil column state for current timestep
-void process_water_state(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params)
+void process_water_state(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params, bool tiled)
 {
     // Update soil column state for this timestep
     // Ordering is NOT commutative
@@ -137,6 +154,10 @@ void process_water_state(soil_column_state * soil_state, weather_timestep * weat
     process_precipitation(soil_state, weather);
     process_infiltration(soil_state, zone_params); // Only occurs with standing water (non-freezing)
     process_percolation(soil_state, weather, zone_params);
+    if(tiled)
+    {
+        process_tile_drainage(soil_state, weather, zone_params);
+    }
 
     // Remove runoff here, since it is more visible in case we want to do something with it later
     soil_state->surface_water_mm = 0.0;
