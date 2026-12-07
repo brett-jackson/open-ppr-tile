@@ -2,10 +2,10 @@
 #define WATER_BALANCE_H
 
 // Standard values and sources
-#define MELT_FACTOR 3.0         // mm/degC/day | Rough estimate from: Corps of Engineers, 1956. Summary report of the snow investigations, snow hydrology. 
-#define MELT_THRESH 0.0         // degC        | Almost always close enough
-#define UM_PER_MM   1000.0      // Conversion to millimeters from micrometers
-#define S_PER_DAY   24.0*3600.0 // Conversion to days from second
+#define MELT_FACTOR 3.0          // mm/degC/day | Rough estimate from: Corps of Engineers, 1956. Summary report of the snow investigations, snow hydrology. 
+#define MELT_THRESH 0.0          // degC        | Almost always close enough
+#define UM_PER_MM   1000.0       // Conversion to millimeters from micrometers
+#define S_PER_DAY  (24.0*3600.0) // Conversion to days from second
 
 // Better to configure these in a static way and do separate runs. Much simpler than allowing to be variable.
 #define ZONE_COUNT   2
