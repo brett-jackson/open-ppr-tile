@@ -71,6 +71,12 @@ typedef struct wb_outputs {
     double table_d_delt_m;
 } wb_outputs;
 
+/*
+** Functions
+*/
+
+double get_water_table_depth_mm(const soil_column_state * soil_state);
+
 void process_snow_melt(soil_column_state * soil_state, const weather_timestep * weather, const double melt_threshold_deg_C, const double melt_factor);
 
 void process_precipitation(soil_column_state * soil_state, const weather_timestep * weather);

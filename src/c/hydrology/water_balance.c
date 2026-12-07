@@ -4,6 +4,34 @@
 #include <math.h>
 #include <stdbool.h> 
 
+// Find water table depth
+double get_water_table_depth_mm(const soil_column_state * soil_state)
+{
+    const zone_parameters * zp = soil_state->zone_params;
+    double wt_depth_mm = (double)zp->lower_depth_mm[zp->zone_count - 1]; // Initialize with lowest possible table depth
+    for(int zone = zp->zone_count - 1; zone >= 0; zone --)
+    {
+        // Arriving at this zone implies the one below it is saturated.
+        int zone_h_mm = zp->lower_depth_mm[zone] - zp->upper_depth_mm[zone];
+        double fc_mm  = zp->v_field_cap[zone] * zone_h_mm;
+        double sat_mm = zp->v_saturated[zone] * zone_h_mm;
+
+        // Find the level of the water table implied by the proportion of saturation above the field capacity 
+        double max_above_fc_mm = fmax(FLOAT_EPS, sat_mm - fc_mm); // Denominator for fraction, made safe against DBZ
+        double now_above_fc_mm = fmax(0.0, soil_state->zone_water_mm[zone] - fc_mm); // Saturation water mm
+        double water_tbl_fract = fmin(fmax(0.0,now_above_fc_mm/max_above_fc_mm),1.0);
+        if(water_tbl_fract >= (1.0 - FLOAT_EPS)) water_tbl_fract = 1.0; // Don't allow drift between layers
+        wt_depth_mm -= water_tbl_fract * zone_h_mm; // Shift water table to new maximum depth
+
+        // Short circuit if water table is found
+        if(water_tbl_fract < (1.0 - FLOAT_EPS)) // If the water table line is not at or above the top of this zone, claim success
+        {
+            break;
+        }
+    }
+    return wt_depth_mm;
+}
+
 // Calculate daily snow melt in mm
 void process_snow_melt(soil_column_state * soil_state, const weather_timestep * weather, const double melt_threshold_deg_C, const double melt_factor)
 {
@@ -90,33 +118,33 @@ void process_infiltration(soil_column_state * soil_state)
 void process_percolation(soil_column_state * soil_state, const weather_timestep * weather)
 {
     // Convenient pointer for zone parameters
-    zone_parameters * zone_params = soil_state->zone_params;
+    const zone_parameters * zp = soil_state->zone_params;
     // Short circuit if frozen, for now
     if(weather->mean_temp_degC <= 0.0) return;
-    for(uint8_t zone = 0; zone < zone_params->zone_count; zone++)
+    for(uint8_t zone = 0; zone < zp->zone_count; zone++)
     {
         // Get zone height, mm
-        int zone_height_mm = zone_params->lower_depth_mm[zone] - zone_params->upper_depth_mm[zone];
+        int zone_height_mm = zp->lower_depth_mm[zone] - zp->upper_depth_mm[zone];
         if(zone_height_mm <= 0)
         {
             fprintf(stderr, "Error: zone height must be positive\n");
             return;
         }
         // Get water in excess of field capacity for zone
-        double field_cap_mm = zone_params->v_field_cap[zone] * zone_height_mm;
+        double field_cap_mm = zp->v_field_cap[zone] * zone_height_mm;
         double drainable_mm = fmax(0.0, soil_state->zone_water_mm[zone] - field_cap_mm);
         if (drainable_mm <= 0.0) continue; // Nothing to do
         // Get day's worth of drainage from Neitsch et al., 2011
-        double sat_cap_mm   = zone_params->v_saturated[zone] * zone_height_mm;
-        double conduct_mm   = fmax(0.0, zone_params->k_saturated[zone] * (S_PER_DAY / UM_PER_MM)); // mm/day
+        double sat_cap_mm   = zp->v_saturated[zone] * zone_height_mm;
+        double conduct_mm   = fmax(0.0, zp->k_saturated[zone] * (S_PER_DAY / UM_PER_MM)); // mm/day
         double drain_cap_mm = fmax(1e-6, sat_cap_mm - field_cap_mm);                               // mm
         double drainage_mm  = drainable_mm * (1.0 - exp(-fmin(20.0, conduct_mm / drain_cap_mm)));  // fmin to prevent divide by tiny number
         // Process percolation out of zone
-        if(zone + 1 < zone_params->zone_count)
+        if(zone + 1 < zp->zone_count)
         {
             // Find how much drainage the next zone can accept
-            int next_zone_height_mm = zone_params->lower_depth_mm[zone + 1] - zone_params->upper_depth_mm[zone + 1];
-            double next_sat_cap_mm  = zone_params->v_saturated[zone + 1] * next_zone_height_mm;
+            int next_zone_height_mm = zp->lower_depth_mm[zone + 1] - zp->upper_depth_mm[zone + 1];
+            double next_sat_cap_mm  = zp->v_saturated[zone + 1] * next_zone_height_mm;
             double chargeable_mm    = fmax(0.0, next_sat_cap_mm - soil_state->zone_water_mm[zone + 1]);
             // Perform the percolation
             double percolate_mm = fmin(drainage_mm,chargeable_mm); // Amount that percolates
@@ -137,19 +165,19 @@ void process_percolation(soil_column_state * soil_state, const weather_timestep 
 void process_tile_drainage(soil_column_state * soil_state, const weather_timestep * weather, const tile_geometry * tile_geom)
 {
     // Convenient pointer for zone parameters
-    zone_parameters * zone_params = soil_state->zone_params;
+    const zone_parameters * zp = soil_state->zone_params;
     // Short circuit if frozen, for now
     if(weather->mean_temp_degC <= 0.0) return;
     // Find water table depth in last zone
-    uint8_t drain_zone_idx = zone_params->zone_count - 1;
-    int zone_height_mm  = zone_params->lower_depth_mm[drain_zone_idx] - zone_params->upper_depth_mm[drain_zone_idx];
-    double field_cap_mm = zone_params->v_field_cap[drain_zone_idx] * zone_height_mm;
+    uint8_t drain_zone_idx = zp->zone_count - 1;
+    int zone_height_mm  = zp->lower_depth_mm[drain_zone_idx] - zp->upper_depth_mm[drain_zone_idx];
+    double field_cap_mm = zp->v_field_cap[drain_zone_idx] * zone_height_mm;
     double water_tbl_mm = fmax(0.0, soil_state->zone_water_mm[drain_zone_idx] - field_cap_mm); 
-    double tbl_depth_mm = (zone_height_mm - water_tbl_mm) + zone_params->upper_depth_mm[drain_zone_idx];
+    double tbl_depth_mm = (zone_height_mm - water_tbl_mm) + zp->upper_depth_mm[drain_zone_idx];
     double hydr_head_mm = tile_geom->d_cl - tbl_depth_mm;
 
     // Get equivalent depth from Moody, 1966: Nonlinear differential equation of drain spacing
-    // double flow_rate    = 8 * depth_eq * zone_params->k_saturated[drain_zone_idx] + 4 * 
+    // double flow_rate    = 8 * depth_eq * zp->k_saturated[drain_zone_idx] + 4 * 
     // Q = 8 Kb d (Dd - Dw) + 4 Ka (Dd - Dw)2 / L
 }
 
@@ -209,7 +237,7 @@ void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, 
         /*
         ** Calculate saturation fraction for paired states
         */
-        zone_parameters * zp = &td_soil_state.zone_params; // Convenient pointer
+        const zone_parameters * zp = td_soil_state.zone_params; // Convenient pointer
         // Surface height
         double surface_h_mm        = zp->lower_depth_mm[0] - zp->upper_depth_mm[0];
         // Get tiled/undrained volumetric water
@@ -221,44 +249,10 @@ void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, 
         /*
         ** Calculate water table depth for paired states
         */
-        double wt_depth_mm_td = 0.0;
-        double wt_depth_mm_ud = 0.0;
-        for(int zone = zp->zone_count - 1; zone >= 0; zone --)
-        {
-            // Arriving at this zone implies the one below it is saturated.
-            int zone_h_mm = zp->lower_depth_mm[zone] - zp->upper_depth_mm[zone];
-            double fc_mm  = zp->v_field_cap[zone] * zone_h_mm;
-            double sat_mm = zp->v_saturated[zone] * zone_h_mm;
-
-            // Check for tiled water table
-            if(wt_depth_mm_td <= FLOAT_EPS) // Tiled water table not yet located
-            {
-                double sat_gap_mm = sat_mm - td_soil_state.zone_water_mm[zone];
-                if(sat_gap_mm > FLOAT_EPS) // Water table is in this layer
-                {
-                    wt_depth_mm_td = sat_gap_mm;
-                }
-            }
-
-            // Check for untiled water table
-            if(wt_depth_mm_ud <= FLOAT_EPS) // Undrained water table not yet located
-            {
-                double sat_gap_mm = sat_mm - ud_soil_state.zone_water_mm[zone];
-                if(sat_gap_mm > FLOAT_EPS) // Water table is in this layer
-                {
-                    wt_depth_mm_ud = sat_gap_mm;
-                }
-            }
-
-            // Break if both tables found
-            if((wt_depth_mm_td > FLOAT_EPS) && (wt_depth_mm_ud > FLOAT_EPS))
-            {
-                break;
-            }
-        }
+        double wt_depth_mm_td = get_water_table_depth_mm(&td_soil_state);
+        double wt_depth_mm_ud = get_water_table_depth_mm(&ud_soil_state);
 
         // Record tiled/undrained water table spread
-        outputs[day].table_d_delt_m = max(0.0, (wt_depth_mm_td - wt_depth_mm_ud)/1000.0); // Converts to meters. Tiled table depth should always be greater.
+        outputs[day].table_d_delt_m = fmax(0.0, (wt_depth_mm_td - wt_depth_mm_ud)/1000.0); // Converts to meters. Tiled table depth should always be greater.
     }
-
 }
