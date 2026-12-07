@@ -100,17 +100,19 @@ void process_percolation(soil_column_state * soil_state, weather_timestep * weat
         // Get water in excess of field capacity for zone
         double field_cap_mm = zone_params->v_field_cap[zone] * zone_height_mm;
         double drainable_mm = fmax(0.0, soil_state->zone_water_mm[zone] - field_cap_mm);
+        if (drainable_mm <= 0.0) continue; // Nothing to do
         // Get day's worth of drainage from Neitsch et al., 2011
         double sat_cap_mm   = zone_params->v_saturated[zone] * zone_height_mm;
-        double travel_hrs   = (sat_cap_mm - field_cap_mm) / zone_params->k_saturated[zone];
-        double drainage_mm  = drainable_mm * (1 - exp( floor(-24.0 / fmin(1.0, travel_hrs)) )); // fmin to prevent divide by tiny number
+        double conduct_mm   = fmax(0.0, zone_params->k_saturated[zone] * (S_PER_DAY / UM_PER_MM)); // mm/day
+        double drain_cap_mm = fmax(1e-6, sat_cap_mm - field_cap_mm);                               // mm
+        double drainage_mm  = drainable_mm * (1.0 - exp(-fmin(20.0, conduct_mm / drain_cap_mm)));  // fmin to prevent divide by tiny number
         // Process percolation out of zone
         if(zone + 1 < zone_params->zone_count)
         {
             // Find how much drainage the next zone can accept
             int next_zone_height_mm = zone_params->lower_depth_mm[zone + 1] - zone_params->upper_depth_mm[zone + 1];
             double nextsat_cap_mm   = zone_params->v_saturated[zone + 1] * next_zone_height_mm;
-            double chargeable_mm    = nextsat_cap_mm - soil_state->zone_water_mm[zone + 1];
+            double chargeable_mm    = fmax(0.0, nextsat_cap_mm - soil_state->zone_water_mm[zone + 1]);
             // Perform the percolation
             double percolate_mm = fmin(drainage_mm,chargeable_mm); // Amount that percolates
             soil_state->zone_water_mm[zone]     -= percolate_mm;   // Percolate out of current zone
