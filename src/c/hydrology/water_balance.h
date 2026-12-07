@@ -2,8 +2,10 @@
 #define WATER_BALANCE_H
 
 // Standard values and sources
-#define MELT_FACTOR 3.0 // mm/degC/day | Rough estimate from: Corps of Engineers, 1956. Summary report of the snow investigations, snow hydrology. 
-#define MELT_THRESH 0.0 // degC        | Almost always close enough
+#define MELT_FACTOR 3.0     // mm/degC/day | Rough estimate from: Corps of Engineers, 1956. Summary report of the snow investigations, snow hydrology. 
+#define MELT_THRESH 0.0     // degC        | Almost always close enough
+#define UM_PER_MM   1000    // Conversion to millimeters from micrometers
+#define S_PER_DAY   24*3600 // Conversion to days from second
 
 // Better to configure these in a static way and do separate runs. Much simpler than allowing to be variable.
 #define ZONE_COUNT   2
@@ -19,12 +21,17 @@
 */
 
 // Soil parameters per zone
-typedef struct nrcs_soil_data {
+typedef struct zone_parameters {
+    // NRCS derived values for zones
     double v_wilt_point[ZONE_COUNT]; // Volumetric wilting point
     double v_field_cap[ZONE_COUNT];  // Volumetric field capacity
     double v_saturated[ZONE_COUNT];  // Volumetric saturation point
     double k_saturated[ZONE_COUNT];  // Equivalent hydraulic conductivity
-} nrcs_soil_data;
+    // Zone geometry
+    int upper_depth_mm[ZONE_COUNT];  // Depth from surface of highest part of zone
+    int lower_depth_mm[ZONE_COUNT];  // Depth from surface of lowest part of zone
+    int zone_count;                  // Number of zones
+} zone_parameters;
 
 // Weather state for timestep
 typedef struct weather_timestep {
@@ -34,7 +41,7 @@ typedef struct weather_timestep {
 
 // Soil state values that need to persist between timesteps
 typedef struct soil_column_state {
-    nrcs_soil_data * soil_data_ptr;   // Struct holding soil horizon parameters
+    zone_parameters * soil_data_ptr;  // Struct holding soil horizon parameters
     double surface_water_mm;          // Standing water on surface
     double snow_water_eq_mm;          // Snow remaining on surface
     double zone_water_mm[ZONE_COUNT]; // Water contained in each zone in mm.
@@ -44,10 +51,10 @@ void process_snow_melt(soil_column_state * soil_state, weather_timestep * weathe
 
 void process_precipitation(soil_column_state * soil_state, weather_timestep * weather);
 
-void process_infiltration(soil_column_state * soil_state);
+void process_infiltration(soil_column_state * soil_state, zone_parameters * zone_params);
 
-void process_percolation(soil_column_state * soil_state);
+void process_percolation(soil_column_state * soil_state, zone_parameters * zone_params);
 
-void process_water_state(soil_column_state * soil_state, weather_timestep * weather);
+void process_water_state(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params);
 
 #endif
