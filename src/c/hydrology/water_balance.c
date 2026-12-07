@@ -5,7 +5,7 @@
 #include <stdbool.h> 
 
 // Calculate daily snow melt in mm
-void process_snow_melt(soil_column_state * soil_state, weather_timestep * weather, double melt_threshold_deg_C, double melt_factor)
+void process_snow_melt(soil_column_state * soil_state, const weather_timestep * weather, const double melt_threshold_deg_C, const double melt_factor)
 {
     double max_snow_melt_mm = 0.0;
     double delta_temp_degC  = weather->mean_temp_degC - melt_threshold_deg_C; // Amount daily temp is above melt threshold on average
@@ -27,7 +27,7 @@ void process_snow_melt(soil_column_state * soil_state, weather_timestep * weathe
 }
 
 // Adjusts current snow water equivalent, return liquid water inputs in mm from liquid precip and snowmelt
-void process_precipitation(soil_column_state * soil_state, weather_timestep * weather)
+void process_precipitation(soil_column_state * soil_state, const weather_timestep * weather)
 {
     // Calculate change in SWE. Can explore intraday temperature variations eventually, but this suffices for now.
     if(weather->mean_temp_degC <= 0.0) // All precip in freezing mean daily temperatures added as snow water equivalent
@@ -43,8 +43,10 @@ void process_precipitation(soil_column_state * soil_state, weather_timestep * we
 }
 
 // Get infiltration and runoff using current surface water state
-void process_infiltration(soil_column_state * soil_state, zone_parameters * zone_params)
+void process_infiltration(soil_column_state * soil_state)
 {
+    // Convenient pointer for zone parameters
+    zone_parameters * zone_params = soil_state->zone_params;
     // Calculate infiltration per zone.
     // Infiltration is calculated only on excess above saturation.
     double excess_water_mm = soil_state->surface_water_mm;
@@ -85,8 +87,10 @@ void process_infiltration(soil_column_state * soil_state, zone_parameters * zone
 
 // I would love to use Richards' equation for this, but it isn't justified by the time resolution (even at 1 hour probably)
 // Process water above field capacity
-void process_percolation(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params)
+void process_percolation(soil_column_state * soil_state, const weather_timestep * weather)
 {
+    // Convenient pointer for zone parameters
+    zone_parameters * zone_params = soil_state->zone_params;
     // Short circuit if frozen, for now
     if(weather->mean_temp_degC <= 0.0) return;
     for(uint8_t zone = 0; zone < zone_params->zone_count; zone++)
@@ -130,8 +134,10 @@ void process_percolation(soil_column_state * soil_state, weather_timestep * weat
 }
 
 // Use Hooghoudt to find tile effect
-void process_tile_drainage(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params)
+void process_tile_drainage(soil_column_state * soil_state, const weather_timestep * weather, const tile_geometry * tile_geom)
 {
+    // Convenient pointer for zone parameters
+    zone_parameters * zone_params = soil_state->zone_params;
     // Short circuit if frozen, for now
     if(weather->mean_temp_degC <= 0.0) return;
     // Find water table depth in last zone
@@ -140,25 +146,119 @@ void process_tile_drainage(soil_column_state * soil_state, weather_timestep * we
     double field_cap_mm = zone_params->v_field_cap[drain_zone_idx] * zone_height_mm;
     double water_tbl_mm = fmax(0.0, soil_state->zone_water_mm[drain_zone_idx] - field_cap_mm); 
     double tbl_depth_mm = (zone_height_mm - water_tbl_mm) + zone_params->upper_depth_mm[drain_zone_idx];
-    double hydr_head_mm = TILE_DEPTH - tbl_depth_mm;
-    // double flow_rate    = 8 * zone_params->k_saturated[drain_zone_idx] * 
+    double hydr_head_mm = tile_geom->d_cl - tbl_depth_mm;
+
+    // Get equivalent depth from Moody, 1966: Nonlinear differential equation of drain spacing
+    // double flow_rate    = 8 * depth_eq * zone_params->k_saturated[drain_zone_idx] + 4 * 
     // Q = 8 Kb d (Dd - Dw) + 4 Ka (Dd - Dw)2 / L
 }
 
 // Process and update soil column state for current timestep
-void process_water_state(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params, bool tiled)
+void process_water_state(soil_column_state * soil_state, const weather_timestep * weather, const tile_geometry * tile_geom)
 {
     // Update soil column state for this timestep
     // Ordering is NOT commutative
     process_snow_melt(soil_state, weather, MELT_THRESH, MELT_FACTOR);
     process_precipitation(soil_state, weather);
-    process_infiltration(soil_state, zone_params); // Only occurs with standing water (non-freezing)
-    process_percolation(soil_state, weather, zone_params);
-    if(tiled)
+    process_infiltration(soil_state); // Only occurs with standing water (non-freezing)
+    process_percolation(soil_state, weather);
+    if(tile_geom->tiled)
     {
-        process_tile_drainage(soil_state, weather, zone_params);
+        process_tile_drainage(soil_state, weather, tile_geom);
     }
 
     // Remove runoff here, since it is more visible in case we want to do something with it later
     soil_state->surface_water_mm = 0.0;
+}
+
+// Create timeline of simulated tile drained and undrained values for a single site
+void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const weather_timestep * weather_array, wb_outputs * outputs)
+{
+    // Tile geometry
+    const tile_geometry td_tile_geom = {    // td = Tile Drained
+        .d_cl    = TILE_DEPTH,
+        .d_eq    = TILE_D_EQ,
+        .l_space = TILE_SPACE,
+        .r_eff   = TILE_R_EFF,
+        .r_outer = TILE_RADIUS,
+        .tiled   = true
+    };
+    const tile_geometry ud_tile_geom = {0}; // ud = Undrained - .tiled becomes false, and no other values matter
+
+    // Soil states should be identical at start but diverge due to drained/undrained behavior
+    soil_column_state td_soil_state = *soil_state; // Copy of struct, not pointer
+    soil_column_state ud_soil_state = *soil_state; // Copy of struct, not pointer
+
+    if(day_count <= 1)
+    {
+        fprintf(stderr, "Drainage simulation timeline requires multiple days.\n");
+        return;
+    }
+
+    /*
+    ** Create paired tiled/undrained timelines
+    */
+    for( int day = 0; day < day_count; day++)
+    {
+        /*
+        ** Process tiled and undrained states for this day
+        */
+        process_water_state(&td_soil_state, &weather_array[day], &td_tile_geom); // Process tiled state with new inputs
+        process_water_state(&ud_soil_state, &weather_array[day], &ud_tile_geom); // Process undrained state with new inputs
+        
+        /*
+        ** Calculate saturation fraction for paired states
+        */
+        zone_parameters * zp = &td_soil_state.zone_params; // Convenient pointer
+        // Surface height
+        double surface_h_mm        = zp->lower_depth_mm[0] - zp->upper_depth_mm[0];
+        // Get tiled/undrained volumetric water
+        double water_vol_frac_td   = td_soil_state.zone_water_mm[0] / surface_h_mm; // mm^3/mm^3
+        double water_vol_frac_ud   = ud_soil_state.zone_water_mm[0] / surface_h_mm; // mm^3/mm^3
+        // Store difference in outputs
+        outputs[day].surf_sat_delt = fmax(0.0, water_vol_frac_ud - water_vol_frac_td);
+
+        /*
+        ** Calculate water table depth for paired states
+        */
+        double wt_depth_mm_td = 0.0;
+        double wt_depth_mm_ud = 0.0;
+        for(int zone = zp->zone_count - 1; zone >= 0; zone --)
+        {
+            // Arriving at this zone implies the one below it is saturated.
+            int zone_h_mm = zp->lower_depth_mm[zone] - zp->upper_depth_mm[zone];
+            double fc_mm  = zp->v_field_cap[zone] * zone_h_mm;
+            double sat_mm = zp->v_saturated[zone] * zone_h_mm;
+
+            // Check for tiled water table
+            if(wt_depth_mm_td <= FLOAT_EPS) // Tiled water table not yet located
+            {
+                double sat_gap_mm = sat_mm - td_soil_state.zone_water_mm[zone];
+                if(sat_gap_mm > FLOAT_EPS) // Water table is in this layer
+                {
+                    wt_depth_mm_td = sat_gap_mm;
+                }
+            }
+
+            // Check for untiled water table
+            if(wt_depth_mm_ud <= FLOAT_EPS) // Undrained water table not yet located
+            {
+                double sat_gap_mm = sat_mm - ud_soil_state.zone_water_mm[zone];
+                if(sat_gap_mm > FLOAT_EPS) // Water table is in this layer
+                {
+                    wt_depth_mm_ud = sat_gap_mm;
+                }
+            }
+
+            // Break if both tables found
+            if((wt_depth_mm_td > FLOAT_EPS) && (wt_depth_mm_ud > FLOAT_EPS))
+            {
+                break;
+            }
+        }
+
+        // Record tiled/undrained water table spread
+        outputs[day].table_d_delt_m = max(0.0, (wt_depth_mm_td - wt_depth_mm_ud)/1000.0); // Converts to meters. Tiled table depth should always be greater.
+    }
+
 }

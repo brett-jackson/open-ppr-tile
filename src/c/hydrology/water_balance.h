@@ -6,12 +6,15 @@
 #define MELT_FACTOR 3.0          // mm/degC/day | Rough estimate from: Corps of Engineers, 1956. Summary report of the snow investigations, snow hydrology. 
 #define MELT_THRESH 0.0          // degC        | Almost always close enough
 #define DEEP_DRAIN  1.5          // mm/day      | Simple linear drainage, roughly derived from Transforming Drainage data
-#define TILE_DEPTH  1050         // mm
-#define TILE_SPACE  15000        // mm
+#define TILE_DEPTH  1050         // mm          | Round number in center of range 36-48 in recommended in Minnesota Drainage Guide
+#define TILE_SPACE  15000        // mm          | Just over 50 ft, well centered in range recommended in Minnesota Drainge Guide
+#define TILE_RADIUS 57.0         // mm          | Typical, outer radius of 4 inch diameter corrugated pipe
+#define TILE_R_EFF  5.1          // mm          | Effective radius. Completely permeable equivalent of perforated pipe of TILE_RADIUS. Default in DRAINMOD, close to MN guide.
+#define TILE_D_EQ   500          // mm          | Equivalent depth, good starting estimate but needs better sourcing.
 // Useful constants
 #define UM_PER_MM   1000.0       // Conversion to millimeters from micrometers
 #define S_PER_DAY  (24.0*3600.0) // Conversion to days from second
-
+#define FLOAT_EPS  (1e-6)        // Epsilon for float equality
 // Better to configure these in a static way and do separate runs. Much simpler than allowing to be variable.
 #define ZONE_COUNT   2
 #define ZONE_1_INDEX 0    // Index for accessing arrays containing zone config data
@@ -46,22 +49,40 @@ typedef struct weather_timestep {
 
 // Soil state values that need to persist between timesteps
 typedef struct soil_column_state {
-    zone_parameters * soil_data_ptr;  // Struct holding soil horizon parameters
+    zone_parameters * zone_params;    // Struct holding soil horizon parameters
     double surface_water_mm;          // Standing water on surface
     double snow_water_eq_mm;          // Snow remaining on surface
     double zone_water_mm[ZONE_COUNT]; // Water contained in each zone in mm.
 } soil_column_state;
 
-void process_snow_melt(soil_column_state * soil_state, weather_timestep * weather, double melt_threshold_deg_C, double melt_factor);
+// Tile geometry parameters
+typedef struct tile_geometry {
+    double r_outer; // Outer radius of pipe, indicates soil displacement
+    double r_eff;   // Effective radius of perforated pipe if it were completely permeable
+    double d_cl;    // Centerline depth of tile
+    double d_eq;    // Equivalent depth from drain centerline to impermeable barrier
+    double l_space; // Spacing between tile lines
+    bool   tiled;   // Presence or absence of tile, convenient for using handling logic consistently
+} tile_geometry;
 
-void process_precipitation(soil_column_state * soil_state, weather_timestep * weather);
+// Stored values
+typedef struct wb_outputs {
+    double surf_sat_delt;
+    double table_d_delt_m;
+} wb_outputs;
 
-void process_infiltration(soil_column_state * soil_state, zone_parameters * zone_params); // zone_params should be passed after slicing, from Luo et al. (2012)
+void process_snow_melt(soil_column_state * soil_state, const weather_timestep * weather, const double melt_threshold_deg_C, const double melt_factor);
 
-void process_percolation(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params);
+void process_precipitation(soil_column_state * soil_state, const weather_timestep * weather);
 
-void process_tile_drainage(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params);
+void process_infiltration(soil_column_state * soil_state); // zone_params should be passed after slicing, from Luo et al. (2012)
 
-void process_water_state(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params, bool tiled);
+void process_percolation(soil_column_state * soil_state, const weather_timestep * weather);
+
+void process_tile_drainage(soil_column_state * soil_state, const weather_timestep * weather, const tile_geometry * tile_geom);
+
+void process_water_state(soil_column_state * soil_state, const weather_timestep * weather_array, const tile_geometry * tile_geom);
+
+void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const weather_timestep * weather_array, wb_outputs * outputs);
 
 #endif
