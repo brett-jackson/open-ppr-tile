@@ -1,5 +1,6 @@
 #include "water_balance.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 
 // Calculate daily snow melt in mm
@@ -28,13 +29,13 @@ void process_snow_melt(soil_column_state * soil_state, weather_timestep * weathe
 void process_precipitation(soil_column_state * soil_state, weather_timestep * weather)
 {
     // Calculate change in SWE. Can explore intraday temperature variations eventually, but this suffices for now.
-    if(weather->mean_temp_degC < 0.0) // All precip in freezing mean daily temperatures added as snow water equivalent
+    if(weather->mean_temp_degC <= 0.0) // All precip in freezing mean daily temperatures added as snow water equivalent
     {
         soil_state->snow_water_eq_mm += weather->precip_mm;
     }
     else // Mean temp greater than 0.0
     {
-        soil_state->surface_water_mm = weather->precip_mm; // Liquid water available for infiltration
+        soil_state->surface_water_mm += weather->precip_mm; // Liquid water available for infiltration
     }
 }
 
@@ -42,40 +43,44 @@ void process_precipitation(soil_column_state * soil_state, weather_timestep * we
 void process_infiltration(soil_column_state * soil_state, zone_parameters * zone_params)
 {
     // Calculate infiltration per zone.
-    // Available water from each zone (or the surface) may move to the next zone. No water leaves the lowest zone in this step.
-    double available_water_mm = soil_state->surface_water_mm;
-    for(int zone = 0; zone < zone_params->zone_count; zone++)
+    // Infiltration is calculated only on excess above saturation.
+    double excess_water_mm = soil_state->surface_water_mm;
+    for(uint8_t zone = 0; zone < zone_params->zone_count; zone++)
     {
         // Get zone height, mm
-        int zone_height_mm = zone_params->lower_depth_mm - zone_params->upper_depth_mm;
-        if(zone_height_mm < 0.0)
+        int8_t zone_height_mm = zone_params->lower_depth_mm[zone] - zone_params->upper_depth_mm[zone];
+        if(zone_height_mm <= 0)
         {
             printf("Error: zone height must be positive\n");
         }
         // Find how much water this zone can conduct during this timestep, mm per day
         double rate_cap_mm   = zone_params->k_saturated[zone] * (S_PER_DAY/UM_PER_MM);
-        // Get field and saturation capacity of zone, mm
-        double field_cap_mm  = zone_params->v_field_cap[zone] * (zone_height_mm);
+        // Get saturation capacity of zone, mm equivalent
         double sat_cap_mm    = zone_params->v_saturated[zone] * (zone_height_mm);
-        // Get current water in zone
+        // Get current water in zone, mm equivalent
         double water_now_mm  = soil_state->zone_water_mm[zone];
-        // Calculate water that can be added before full saturation
-        double gap_to_sat_mm = sat_cap_mm - water_now_mm;
-        // Find how much water infiltrates, which may be limited by conductivity, saturation, or availability
-        double water_in_mm   = fmin(fmin(rate_cap_mm, gap_to_sat_mm), available_water_mm);
-        // Update water bookkepping
-        soil_state->zone_water_mm[zone] += water_in_mm; // Infiltrate!
-        if(zone == 0) // Update surface water if relevant
+        // Water that can be added before full saturation
+        double gap_to_sat_mm = fmax(0.0, sat_cap_mm - water_now_mm);
+        // Find how much water infiltrates, which may be limited by conductivity or availability
+        double water_in_mm   = fmin(rate_cap_mm, excess_water_mm);
+        /*
+        ** Water state bookkepping
+        */        
+        // Remove exfiltrated water from previous zone
+        if(zone == 0)
         {
             soil_state->surface_water_mm -= water_in_mm;
         }
-        // Update water available to next layer
-        if(soil_state->zone_water_mm[zone] > sat_cap_mm)
+        else
         {
-            available_water_mm = soil_state->zone_water_mm[zone] - field_cap_mm;
+            soil_state->zone_water_mm[zone-1] -= water_in_mm;
         }
+        // Move infiltrated water to current zone up to saturation. The rest is excess.
+        excess_water_mm = fmax(0.0, water_in_mm - gap_to_sat_mm); // Excess is either 0 or the water that exceeded saturation capacity
+        soil_state->zone_water_mm[zone] = fmin(sat_cap_mm, water_now_mm + water_in_mm); // Water input either fills to saturation, or is less than saturation
     }
-
+    // Leftover excess couldn't find a zone to reside in, never made it below the surface
+    soil_state->surface_water_mm += excess_water_mm;
 }
 
 // After Luo et al. (2012)
