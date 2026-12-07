@@ -46,6 +46,8 @@ GNATSGO_COLLECTION <- "gnatsgo-rasters"
 GNATSGO_NODATA <- 2147483647L
 NRCS_SDA_URL <- "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest"
 SDA_BATCH_SIZE <- 400L
+DEFAULT_RAW_SDA_DIR <- "data/soils/raw_sda"
+DEFAULT_SOIL_LAYERS <- list(l1 = c(0, 10), l2 = c(10, 120))
 
 # Cache file paths for a single county GEOID
 soils_cache_paths <- function(cache_dir, geoid) {
@@ -622,6 +624,263 @@ load_soils_cache <- function(
     return(list(quarters = quarters_df, grid_points = points_df))
 }
 
+# Load raw relational NRCS SDA Parquet tables (`muaggatt`, `component`,
+# `copmgrp`, `chorizon`, `corestrictions`) cached by `raw_sda_dir`.
+load_raw_sda_tables <- function(raw_sda_dir = DEFAULT_RAW_SDA_DIR) {
+    if (is.null(raw_sda_dir) || !dir.exists(raw_sda_dir)) {
+        return(NULL)
+    }
+    tbl_names <- c("muaggatt", "component", "copmgrp", "chorizon", "corestrictions")
+    paths <- setNames(file.path(raw_sda_dir, paste0(tbl_names, ".parquet")), tbl_names)
+    missing <- tbl_names[!file.exists(paths)]
+    if (length(missing) > 0L) {
+        warning(sprintf(
+            "Missing raw SDA Parquet table(s) in '%s': %s",
+            raw_sda_dir, paste(missing, collapse = ", ")
+        ))
+        return(NULL)
+    }
+    lapply(paths, function(p) as.data.frame(read_parquet(p)))
+}
+
+# Derive arbitrary depth-sliced hydraulic/texture soil profiles and mapunit
+# attributes per unique `mukey` from the raw relational SDA tables.
+#
+# Parameters:
+#   raw_sda        - named list returned by `load_raw_sda_tables()`
+#   mukeys         - optional integer/character vector of mukeys to subset
+#   layers         - named list of numeric length-2 depth intervals in cm,
+#                    e.g. list(l1 = c(0, 10), l2 = c(10, 120))
+#   component_mode - "dominant" (highest comppct_r, tie-broken by smallest cokey)
+#                    or "weighted" (comppct_r-weighted across all components)
+#   horizon_vars   - chorizon columns to thickness-weight per depth layer
+derive_soil_layers_by_mukey <- function(
+    raw_sda,
+    mukeys = NULL,
+    layers = DEFAULT_SOIL_LAYERS,
+    component_mode = c("dominant", "weighted"),
+    horizon_vars = c(
+        "wsatiated_r", "wthirdbar_r", "wfifteenbar_r", "ksat_r",
+        "claytotal_r", "sandtotal_r", "silttotal_r", "om_r",
+        "dbthirdbar_r", "awc_r"
+    )
+) {
+    component_mode <- match.arg(component_mode)
+    if (is.null(raw_sda) || !is.list(raw_sda)) {
+        stop("`raw_sda` must be a list of raw SDA tables from load_raw_sda_tables().")
+    }
+
+    mu <- raw_sda$muaggatt
+    comp <- raw_sda$component
+    hz <- raw_sda$chorizon
+    restr <- raw_sda$corestrictions
+
+    mu$mukey_int <- suppressWarnings(as.integer(mu$mukey))
+    comp$mukey_int <- suppressWarnings(as.integer(comp$mukey))
+
+    if (!is.null(mukeys)) {
+        req_mk <- sort(unique(as.integer(mukeys[!is.na(mukeys)])))
+        mu <- mu[mu$mukey_int %in% req_mk, , drop = FALSE]
+        comp <- comp[comp$mukey_int %in% req_mk, , drop = FALSE]
+    } else {
+        req_mk <- sort(unique(c(mu$mukey_int, comp$mukey_int)))
+        req_mk <- req_mk[!is.na(req_mk)]
+    }
+
+    n_mk <- length(req_mk)
+    out <- data.frame(mukey = req_mk, stringsAsFactors = FALSE)
+    if (n_mk == 0L) return(out)
+
+    # 1. Mapunit-aggregate hydrology attributes (`muaggatt`)
+    m_mu <- match(req_mk, mu$mukey_int)
+    out$wtdepannmin    <- as.numeric(mu$wtdepannmin[m_mu])
+    out$wtdepaprjunmin <- as.numeric(mu$wtdepaprjunmin[m_mu])
+    out$brockdepmin    <- as.numeric(mu$brockdepmin[m_mu])
+    out$aws025wta      <- as.numeric(mu$aws025wta[m_mu])
+    out$aws050wta      <- as.numeric(mu$aws050wta[m_mu])
+    out$aws0100wta     <- as.numeric(mu$aws0100wta[m_mu])
+    out$aws0150wta     <- as.numeric(mu$aws0150wta[m_mu])
+    hyd_chr            <- as.character(mu$hydgrpdcd[m_mu])
+    out$hydgrp_dual    <- ifelse(is.na(hyd_chr), NA_real_, as.numeric(grepl("/", hyd_chr, fixed = TRUE)))
+    out$hydgrpdcd      <- hyd_chr
+    out$drclassdcd     <- as.character(mu$drclassdcd[m_mu])
+
+    # 2. Component selection (`dominant` vs `comppct_r`-weighted)
+    comp$cokey_chr <- as.character(comp$cokey)
+    comp$pct_num <- suppressWarnings(as.numeric(comp$comppct_r))
+    comp$pct_ord <- ifelse(is.na(comp$pct_num), -1.0, comp$pct_num)
+    comp$cokey_ord <- suppressWarnings(as.numeric(comp$cokey_chr))
+    comp$cokey_ord <- ifelse(is.na(comp$cokey_ord), Inf, comp$cokey_ord)
+
+    if (component_mode == "dominant") {
+        ord <- order(comp$mukey_int, -comp$pct_ord, comp$cokey_ord)
+        comp_use <- comp[ord, , drop = FALSE]
+        comp_use <- comp_use[!duplicated(comp_use$mukey_int), , drop = FALSE]
+        comp_use$comp_wt <- 1.0
+    } else {
+        comp_use <- comp[!is.na(comp$pct_num) & comp$pct_num > 0, , drop = FALSE]
+        comp_use$comp_wt <- comp_use$pct_num
+    }
+
+    # 3. Shallowest restrictive layer depth per component (`corestrictions`)
+    if (!is.null(restr) && nrow(restr) > 0L) {
+        r_ck <- as.character(restr$cokey)
+        r_dep <- suppressWarnings(as.numeric(restr$resdept_r))
+        ok_r <- !is.na(r_dep) & (r_ck %in% comp_use$cokey_chr)
+        if (any(ok_r)) {
+            r_sub <- data.frame(cokey = r_ck[ok_r], resdept_r = r_dep[ok_r], stringsAsFactors = FALSE)
+            r_min <- tapply(r_sub$resdept_r, r_sub$cokey, min)
+            comp_use$resdept_r <- as.numeric(r_min[comp_use$cokey_chr])
+        } else {
+            comp_use$resdept_r <- NA_real_
+        }
+    } else {
+        comp_use$resdept_r <- NA_real_
+    }
+
+    if (component_mode == "dominant") {
+        m_c <- match(req_mk, comp_use$mukey_int)
+        out$dom_cokey <- comp_use$cokey_chr[m_c]
+        out$resdept_r <- comp_use$resdept_r[m_c]
+    } else {
+        ok_rd <- !is.na(comp_use$resdept_r)
+        rd_vec <- rep(NA_real_, n_mk)
+        if (any(ok_rd)) {
+            mk_idx <- match(comp_use$mukey_int[ok_rd], req_mk)
+            w <- comp_use$comp_wt[ok_rd]
+            num <- rowsum(comp_use$resdept_r[ok_rd] * w, mk_idx, reorder = FALSE)
+            den <- rowsum(w, mk_idx, reorder = FALSE)
+            hit <- as.integer(rownames(num))
+            rd_vec[hit] <- as.numeric(num[, 1L]) / as.numeric(den[, 1L])
+        }
+        out$resdept_r <- rd_vec
+    }
+
+    # 4. Thickness-weighted depth layers from `chorizon`
+    hz$cokey_chr <- as.character(hz$cokey)
+    hz <- hz[hz$cokey_chr %in% comp_use$cokey_chr, , drop = FALSE]
+    hz_top <- suppressWarnings(as.numeric(hz$hzdept_r))
+    hz_bot <- suppressWarnings(as.numeric(hz$hzdepb_r))
+    c_match <- match(hz$cokey_chr, comp_use$cokey_chr)
+    hz_mk_idx <- match(comp_use$mukey_int[c_match], req_mk)
+    hz_comp_wt <- comp_use$comp_wt[c_match]
+
+    short_map <- c(
+        claytotal_r = "clay_pct",
+        sandtotal_r = "sand_pct",
+        silttotal_r = "silt_pct"
+    )
+    avail_vars <- intersect(horizon_vars, names(hz))
+
+    for (lnm in names(layers)) {
+        bounds <- as.numeric(layers[[lnm]])
+        if (length(bounds) != 2L || anyNA(bounds) || bounds[2L] <= bounds[1L]) {
+            stop(sprintf("Invalid depth interval for layer '%s': expected c(top_cm, bot_cm).", lnm))
+        }
+        z_top <- bounds[1L]
+        z_bot <- bounds[2L]
+
+        dz <- pmin(hz_bot, z_bot) - pmax(hz_top, z_top)
+        in_layer <- !is.na(dz) & dz > 0 & !is.na(hz_mk_idx)
+
+        if (!any(in_layer)) {
+            for (v in avail_vars) {
+                sname <- if (v %in% names(short_map)) unname(short_map[v]) else v
+                out[[paste0(lnm, "_", sname)]] <- rep(NA_real_, n_mk)
+            }
+            next
+        }
+
+        idx_l <- hz_mk_idx[in_layer]
+        wt_l <- dz[in_layer] * hz_comp_wt[in_layer]
+
+        for (v in avail_vars) {
+            vals <- suppressWarnings(as.numeric(hz[[v]][in_layer]))
+            ok <- !is.na(vals)
+            col_vec <- rep(NA_real_, n_mk)
+            if (any(ok)) {
+                w_ok <- wt_l[ok]
+                num <- rowsum(vals[ok] * w_ok, idx_l[ok], reorder = FALSE)
+                den <- rowsum(w_ok, idx_l[ok], reorder = FALSE)
+                hit <- as.integer(rownames(num))
+                col_vec[hit] <- as.numeric(num[, 1L]) / as.numeric(den[, 1L])
+            }
+            sname <- if (v %in% names(short_map)) unname(short_map[v]) else v
+            out[[paste0(lnm, "_", sname)]] <- col_vec
+        }
+    }
+
+    rownames(out) <- NULL
+    out
+}
+
+# Aggregate derived `mukey`-level soil layers across each quarter's 9 stencil
+# points (`grid_points$mukey`) and attach columns directly onto `quarters`.
+attach_raw_sda_to_quarters <- function(
+    quarters,
+    grid_points,
+    raw_sda = NULL,
+    raw_sda_dir = DEFAULT_RAW_SDA_DIR,
+    layers = DEFAULT_SOIL_LAYERS,
+    component_mode = c("dominant", "weighted"),
+    verbose = TRUE
+) {
+    component_mode <- match.arg(component_mode)
+    t0 <- proc.time()[["elapsed"]]
+
+    if (is.null(raw_sda)) {
+        raw_sda <- load_raw_sda_tables(raw_sda_dir)
+    }
+    if (is.null(raw_sda)) {
+        return(list(quarters = quarters, mukey_layers = NULL, raw_sda = NULL))
+    }
+
+    n_q <- nrow(quarters)
+    pt_mk <- suppressWarnings(as.integer(grid_points$mukey))
+    q_idx <- as.integer(grid_points$qtr_idx)
+
+    mukey_lut <- derive_soil_layers_by_mukey(
+        raw_sda        = raw_sda,
+        mukeys         = pt_mk,
+        layers         = layers,
+        component_mode = component_mode
+    )
+
+    m_pt <- match(pt_mk, mukey_lut$mukey)
+    skip_cols <- c("mukey", "dom_cokey", "hydgrpdcd", "drclassdcd")
+    num_cols <- setdiff(names(mukey_lut), skip_cols)
+
+    mean_by_q <- function(v) {
+        ok <- !is.na(v)
+        if (!any(ok)) return(rep(NA_real_, n_q))
+        sums <- rowsum(v[ok], q_idx[ok], reorder = FALSE)
+        cnts <- tabulate(q_idx[ok], nbins = n_q)
+        res <- rep(NA_real_, n_q)
+        hit_q <- as.integer(rownames(sums))
+        res[hit_q] <- as.numeric(sums[, 1L]) / cnts[hit_q]
+        round(res, 6)
+    }
+
+    for (cn in num_cols) {
+        quarters[[cn]] <- mean_by_q(mukey_lut[[cn]][m_pt])
+    }
+
+    if (isTRUE(verbose)) {
+        layer_desc <- paste(
+            vapply(names(layers), function(nm) sprintf("%s=%g-%gcm", nm, layers[[nm]][1L], layers[[nm]][2L]), character(1)),
+            collapse = ", "
+        )
+        message(sprintf(
+            "[Soils] Attached %d raw-SDA columns (%s; mode=%s) onto %s quarters in %.2fs",
+            length(num_cols), layer_desc, component_mode,
+            format(n_q, big.mark = ","),
+            proc.time()[["elapsed"]] - t0
+        ))
+    }
+
+    list(quarters = quarters, mukey_layers = mukey_lut, raw_sda = raw_sda)
+}
+
 # Attach gNATSGO + NRCS SDA static soil attributes and surface landform to
 # CDL-filtered PLSS quarters and stencil points, with two-layer Parquet caching.
 attach_gnatsgo_soils <- function(
@@ -630,10 +889,16 @@ attach_gnatsgo_soils <- function(
     overview_level = 2L,
     cache_dir = "data/soils/counties",
     sda_cache_path = "data/soils/sda_mukey_cache.parquet",
+    raw_sda_dir = DEFAULT_RAW_SDA_DIR,
+    soil_layers = DEFAULT_SOIL_LAYERS,
+    component_mode = c("dominant", "weighted"),
+    attach_raw_sda = TRUE,
+    return_raw_sda = TRUE,
     batch_size = SDA_BATCH_SIZE,
     force_refresh = FALSE,
     verbose = TRUE
 ) {
+    component_mode <- match.arg(component_mode)
     t_start <- proc.time()[["elapsed"]]
     n_q <- nrow(quarters)
     n_pts <- nrow(grid_points)
@@ -877,6 +1142,24 @@ attach_gnatsgo_soils <- function(
     grid_points$ksat_r         <- p_ksat
     grid_points$landform       <- p_landform
 
+    raw_sda_out <- NULL
+    mukey_layers_out <- NULL
+    if (isTRUE(attach_raw_sda) && !is.null(raw_sda_dir) && dir.exists(raw_sda_dir)) {
+        raw_res <- attach_raw_sda_to_quarters(
+            quarters       = quarters,
+            grid_points    = grid_points,
+            raw_sda_dir    = raw_sda_dir,
+            layers         = soil_layers,
+            component_mode = component_mode,
+            verbose        = verbose
+        )
+        quarters <- raw_res$quarters
+        mukey_layers_out <- raw_res$mukey_layers
+        if (isTRUE(return_raw_sda)) {
+            raw_sda_out <- raw_res$raw_sda
+        }
+    }
+
     elapsed_sec <- proc.time()[["elapsed"]] - t_start
     lf_tab <- table(quarters$landform)
     lf_counts <- setNames(as.integer(lf_tab), names(lf_tab))
@@ -917,8 +1200,10 @@ attach_gnatsgo_soils <- function(
     }
 
     return(list(
-        quarters    = quarters,
-        grid_points = grid_points,
-        stats       = stats
+        quarters     = quarters,
+        grid_points  = grid_points,
+        mukey_layers = mukey_layers_out,
+        raw_sda      = raw_sda_out,
+        stats        = stats
     ))
 }
