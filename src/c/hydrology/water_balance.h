@@ -51,9 +51,9 @@ void process_snow_melt(soil_column_state * soil_state, weather_timestep * weathe
 
 void process_precipitation(soil_column_state * soil_state, weather_timestep * weather);
 
-void process_infiltration(soil_column_state * soil_state, zone_parameters * zone_params);
+void process_infiltration(soil_column_state * soil_state, zone_parameters * zone_params); // zone_params should be passed after slicing, from Luo et al. (2012)
 
-void process_percolation(soil_column_state * soil_state, zone_parameters * zone_params);
+void process_percolation(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params);
 
 void process_water_state(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params);
 
