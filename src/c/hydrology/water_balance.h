@@ -4,6 +4,9 @@
 // Standard values and sources
 #define MELT_FACTOR 3.0          // mm/degC/day | Rough estimate from: Corps of Engineers, 1956. Summary report of the snow investigations, snow hydrology. 
 #define MELT_THRESH 0.0          // degC        | Almost always close enough
+#define DEEP_DRAIN  1.5          // mm/day      | Simple linear drainage, roughly derived from Transforming Drainage data
+
+// Useful constants
 #define UM_PER_MM   1000.0       // Conversion to millimeters from micrometers
 #define S_PER_DAY  (24.0*3600.0) // Conversion to days from second
 

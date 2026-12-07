@@ -118,7 +118,9 @@ void process_percolation(soil_column_state * soil_state, weather_timestep * weat
         } 
         else // Deep drainage into glacial till or whatnot
         {
-
+            // Perform the percolation
+            double percolate_mm = fmin(drainage_mm, DEEP_DRAIN); // Amount that percolates
+            soil_state->zone_water_mm[zone]     -= percolate_mm; // Percolate out of current zone
         }
     }
 
