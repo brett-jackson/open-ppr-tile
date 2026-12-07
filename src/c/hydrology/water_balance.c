@@ -37,23 +37,33 @@ void process_precipitation(soil_column_state * soil_state, weather_timestep * we
     }
 }
 
-// Get infiltration and runoff from:
-//     liquid water inputs (mm)
-//     soils data struct
-//     initial surface water table mm above depth of 100 mm
-//     initial subsurface water table mm above depth of 1200 mm (1100 mm below surface transition)
-void process_infiltration(soil_column_state * soil_state)
+// Get infiltration and runoff using current surface water state
+void process_infiltration(soil_column_state * soil_state, zone_parameters * zone_params)
 {
+    // Calculate infiltration per zone.
+    // Excess water from each zone is either moved to the next zone or the surface. No water leaves the lowest zone in this step.
+    for(int zone = 0; zone < zone_params->zone_count; zone++)
+    {
+        // Find how much water this zone can conduct in timestep, mm per day
+        double zone_infil = zone_params->k_saturated[zone] * (S_PER_DAY/UM_PER_MM);
+        // CONTINUE HERE
+    }
+
 }
 
 // After Luo et al. (2012)
 // I would love to use Richards' equation for this, but it isn't justified by the time resolution (even at 1 hour probably)
-void process_percolation(soil_column_state * soil_state)
+void process_percolation(soil_column_state * soil_state, zone_parameters * zone_params)
 {
 }
 
 // Process and update soil column state for current timestep
-void process_water_state(soil_column_state * soil_state, weather_timestep * weather)
+void process_water_state(soil_column_state * soil_state, weather_timestep * weather, zone_parameters * zone_params)
 {
-
+    // Update soil column state for this timestep
+    // Ordering is NOT commutative
+    process_snow_melt(soil_state, weather, MELT_THRESH, MELT_FACTOR);
+    process_precipitation(soil_state, weather);
+    process_infiltration(soil_state, zone_params); // NOTE: current model cannot have 
+    process_percolation(soil_state, zone_params);
 }
