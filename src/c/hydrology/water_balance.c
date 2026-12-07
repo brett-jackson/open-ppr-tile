@@ -1,6 +1,6 @@
 #include "water_balance.h"
 #include <stdio.h>
-#include <stdlib.h>
+#include <stdint.h>
 #include <math.h>
 
 // Calculate daily snow melt in mm
@@ -45,39 +45,36 @@ void process_infiltration(soil_column_state * soil_state, zone_parameters * zone
     // Calculate infiltration per zone.
     // Infiltration is calculated only on excess above saturation.
     double excess_water_mm = soil_state->surface_water_mm;
-    for(uint8_t zone = 0; zone < zone_params->zone_count; zone++)
+    soil_state->surface_water_mm = 0.0; // Conserve the water, don't let it double accidentally
+    for(uint8_t zone = 0; zone < zone_params->zone_count && excess_water_mm > 0.0; zone++)
     {
         // Get zone height, mm
-        int8_t zone_height_mm = zone_params->lower_depth_mm[zone] - zone_params->upper_depth_mm[zone];
+        int zone_height_mm = zone_params->lower_depth_mm[zone] - zone_params->upper_depth_mm[zone];
         if(zone_height_mm <= 0)
         {
-            printf("Error: zone height must be positive\n");
+            fprintf(stderr, "Error: zone height must be positive\n");
+            return;
         }
         // Find how much water this zone can conduct during this timestep, mm per day
         double rate_cap_mm   = zone_params->k_saturated[zone] * (S_PER_DAY/UM_PER_MM);
         // Get saturation capacity of zone, mm equivalent
         double sat_cap_mm    = zone_params->v_saturated[zone] * (zone_height_mm);
-        // Get current water in zone, mm equivalent
-        double water_now_mm  = soil_state->zone_water_mm[zone];
         // Water that can be added before full saturation
-        double gap_to_sat_mm = fmax(0.0, sat_cap_mm - water_now_mm);
+        double gap_to_sat_mm = fmax(0.0, sat_cap_mm - soil_state->zone_water_mm[zone]);
+
         // Find how much water infiltrates, which may be limited by conductivity or availability
         double water_in_mm   = fmin(rate_cap_mm, excess_water_mm);
-        /*
-        ** Water state bookkepping
-        */        
-        // Remove exfiltrated water from previous zone
-        if(zone == 0)
-        {
-            soil_state->surface_water_mm -= water_in_mm;
-        }
-        else
-        {
-            soil_state->zone_water_mm[zone-1] -= water_in_mm;
-        }
-        // Move infiltrated water to current zone up to saturation. The rest is excess.
-        excess_water_mm = fmax(0.0, water_in_mm - gap_to_sat_mm); // Excess is either 0 or the water that exceeded saturation capacity
-        soil_state->zone_water_mm[zone] = fmin(sat_cap_mm, water_now_mm + water_in_mm); // Water input either fills to saturation, or is less than saturation
+        // Find how much water is rate limited
+        double rejected_mm = excess_water_mm - water_in_mm;
+        // Find how much water is absorbed below saturation point
+        double absorbed_mm = fmin(water_in_mm, gap_to_sat_mm);
+
+        // Send rate limited water back to surface
+        soil_state->surface_water_mm += rejected_mm;
+        // Add absorbed water to zone water
+        soil_state->zone_water_mm[zone] += absorbed_mm;
+        // The rest is excess, and will continue to next zone.
+        excess_water_mm = water_in_mm - absorbed_mm;
     }
     // Leftover excess couldn't find a zone to reside in, never made it below the surface
     soil_state->surface_water_mm += excess_water_mm;
@@ -87,6 +84,7 @@ void process_infiltration(soil_column_state * soil_state, zone_parameters * zone
 // I would love to use Richards' equation for this, but it isn't justified by the time resolution (even at 1 hour probably)
 void process_percolation(soil_column_state * soil_state, zone_parameters * zone_params)
 {
+    //
 }
 
 // Process and update soil column state for current timestep
