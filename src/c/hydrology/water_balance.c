@@ -2,49 +2,58 @@
 #include <math.h>
 
 // Calculate daily snow melt in mm
-double snow_melt(double min_temp_deg_C, double max_temp_deg_C, double melt_threshold_deg_C, double melt_factor)
+void process_snow_melt(soil_column_state * soil_state, weather_timestep * weather, double melt_threshold_deg_C, double melt_factor)
 {
-    double snow_melt = 0.0;
-    double mean_temp_deg_C = (min_temp_deg_C + max_temp_deg_C) / 2.0;
-    double delta_temp = mean_temp_deg_C - melt_threshold_deg_C; // Amount daily temp is above melt threshold on average
+    double max_snow_melt_mm = 0.0;
+    double delta_temp_degC  = weather->mean_temp_degC - melt_threshold_deg_C; // Amount daily temp is above melt threshold on average
 
     // Calculate snow melt above threshold
-    if(delta_temp > 0.0 && mean_temp_deg_C > 0.0)
+    if(delta_temp_degC > 0.0 && weather->mean_temp_degC > 0.0)
     {
-        snow_melt += melt_factor*delta_temp;
+        max_snow_melt_mm = melt_factor*delta_temp_degC;
     }
 
-    return snow_melt;
+    // Update pre-infiltration surface water and snow water equivalent
+    soil_state->surface_water_mm += fmin(max_snow_melt_mm, soil_state->snow_water_eq_mm); // New surface water from snow is, at most, the SWE state
+    soil_state->snow_water_eq_mm -= fmin(max_snow_melt_mm, soil_state->snow_water_eq_mm); // Snow melt is, at most, the SWE state
+    if(soil_state->snow_water_eq_mm < 0.0) // Can't be negative, protect against any float problems that I don't anticipate
+    {
+        soil_state->snow_water_eq_mm = 0.0;
+    }
+
 }
 
 // Adjusts current snow water equivalent, return liquid water inputs in mm from liquid precip and snowmelt
-double precip_balance(double precip_mm, double * snow_water_eq_mm, double min_temp_deg_C, double max_temp_deg_C, double melt_threshold_deg_C, double melt_factor)
+void process_precipitation(soil_column_state * soil_state, weather_timestep * weather)
 {
-    // Track liquid water inputs
-    double liquid_water_in_mm = 0.0;
-    // Calculate change in SWE. Can explore intraday variation, but this suffices for now.
-    double mean_temp_deg_C = (min_temp_deg_C + max_temp_deg_C) / 2.0;
-    if(mean_temp_deg_C < 0.0) // All precip in freezing mean daily temperatures added as snow water equivalent
+    // Calculate change in SWE. Can explore intraday temperature variations eventually, but this suffices for now.
+    if(weather->mean_temp_degC < 0.0) // All precip in freezing mean daily temperatures added as snow water equivalent
     {
-        *snow_water_eq_mm += precip_mm;
+        soil_state->snow_water_eq_mm += weather->precip_mm;
     }
     else // Mean temp greater than 0.0
     {
-        double snow_melt_mm = fmin(snow_melt(min_temp_deg_C, max_temp_deg_C, MELT_THRESH, MELT_FACTOR),*snow_water_eq_mm);
-        *snow_water_eq_mm -= snow_melt_mm; // New snowmelt equivalent
-        liquid_water_in_mm = precip_mm + snow_melt_mm; // Liquid water available for infiltration
+        soil_state->surface_water_mm = weather->precip_mm; // Liquid water available for infiltration
     }
-
-    return liquid_water_in_mm;
 }
 
 // Get infiltration and runoff from:
 //     liquid water inputs (mm)
+//     soils data struct
 //     initial surface water table mm above depth of 100 mm
 //     initial subsurface water table mm above depth of 1200 mm (1100 mm below surface transition)
-//     soil horizon surface conductivity (mm/day)
-//     soil horizon subsurface conductivity (mm/day)
-double surface_water(double liquid_water_in, double surface_water_table, double subsurface_water_table)
+void process_infiltration(soil_column_state * soil_state)
 {
-    return 0.0;
+}
+
+// After Luo et al. (2012)
+// I would love to use Richards' equation for this, but it isn't justified by the time resolution (even at 1 hour probably)
+void process_percolation(soil_column_state * soil_state)
+{
+}
+
+// Process and update soil column state for current timestep
+void process_water_state(soil_column_state * soil_state, weather_timestep * weather)
+{
+
 }
