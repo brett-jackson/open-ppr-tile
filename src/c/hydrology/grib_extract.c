@@ -8,7 +8,7 @@
 #include <unistd.h>
 #include "grib_extract.h"
 #include "saxton_rawls.h"
-#include "hooghoudt.h"
+#include "water_balance.h"
 
 int main(int argc, char **argv)
 {

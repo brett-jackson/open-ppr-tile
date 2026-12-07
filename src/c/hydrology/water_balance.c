@@ -1,4 +1,5 @@
 #include "water_balance.h"
+#include <stdio.h>
 #include <math.h>
 
 // Calculate daily snow melt in mm
@@ -41,12 +42,38 @@ void process_precipitation(soil_column_state * soil_state, weather_timestep * we
 void process_infiltration(soil_column_state * soil_state, zone_parameters * zone_params)
 {
     // Calculate infiltration per zone.
-    // Excess water from each zone is either moved to the next zone or the surface. No water leaves the lowest zone in this step.
+    // Available water from each zone (or the surface) may move to the next zone. No water leaves the lowest zone in this step.
+    double available_water_mm = soil_state->surface_water_mm;
     for(int zone = 0; zone < zone_params->zone_count; zone++)
     {
-        // Find how much water this zone can conduct in timestep, mm per day
-        double zone_infil = zone_params->k_saturated[zone] * (S_PER_DAY/UM_PER_MM);
-        // CONTINUE HERE
+        // Get zone height, mm
+        int zone_height_mm = zone_params->lower_depth_mm - zone_params->upper_depth_mm;
+        if(zone_height_mm < 0.0)
+        {
+            printf("Error: zone height must be positive\n");
+        }
+        // Find how much water this zone can conduct during this timestep, mm per day
+        double rate_cap_mm   = zone_params->k_saturated[zone] * (S_PER_DAY/UM_PER_MM);
+        // Get field and saturation capacity of zone, mm
+        double field_cap_mm  = zone_params->v_field_cap[zone] * (zone_height_mm);
+        double sat_cap_mm    = zone_params->v_saturated[zone] * (zone_height_mm);
+        // Get current water in zone
+        double water_now_mm  = soil_state->zone_water_mm[zone];
+        // Calculate water that can be added before full saturation
+        double gap_to_sat_mm = sat_cap_mm - water_now_mm;
+        // Find how much water infiltrates, which may be limited by conductivity, saturation, or availability
+        double water_in_mm   = fmin(fmin(rate_cap_mm, gap_to_sat_mm), available_water_mm);
+        // Update water bookkepping
+        soil_state->zone_water_mm[zone] += water_in_mm; // Infiltrate!
+        if(zone == 0) // Update surface water if relevant
+        {
+            soil_state->surface_water_mm -= water_in_mm;
+        }
+        // Update water available to next layer
+        if(soil_state->zone_water_mm[zone] > sat_cap_mm)
+        {
+            available_water_mm = soil_state->zone_water_mm[zone] - field_cap_mm;
+        }
     }
 
 }
@@ -66,4 +93,7 @@ void process_water_state(soil_column_state * soil_state, weather_timestep * weat
     process_precipitation(soil_state, weather);
     process_infiltration(soil_state, zone_params); // NOTE: current model cannot have 
     process_percolation(soil_state, zone_params);
+
+    // Remove runoff here, since it is more visible in case we want to do something with it later
+    soil_state->surface_water_mm = 0.0;
 }
