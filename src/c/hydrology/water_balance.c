@@ -213,9 +213,7 @@ void process_tile_drainage(soil_column_state * soil_state, const weather_timeste
     soil_state->zone_water_mm[drain_zone] -= fmin(drainable_mm, drain_mm_day);
 }
 
-
-//
-
+// 
 // Following FAO-56 and Hargreaves & Samani, 1985
 void process_evapotranspiration(const weather_timestep * weather, int day_of_year, double latitude_deg)
 {
@@ -223,16 +221,17 @@ void process_evapotranspiration(const weather_timestep * weather, int day_of_yea
     double inv_rel_sun_dist = 1.0 + 0.033 * cos(RAD_PER_DAY * day_of_year);     // m
     double solar_dec        = 0.409 * sin(RAD_PER_DAY * day_of_year - 1.39);    // Radians
     double latitude         = latitude_deg * (RAD_PER_DEG);                     // Radians
-    double sunset_hr_ang    = acos(-tan(latitude) * solar_dec);                 // Radians
+    double sunset_hr_ang    = acos(-tan(latitude) * tan(solar_dec));            // Radians
     double earth_norm_comp  = sunset_hr_ang * sin(latitude)* sin(solar_dec) +   // Probably average daily component of radiation given incidence angle
-                              cos(sunset_hr_ang) * cos(latitude) * cos(sunset_hr_ang);          
-    double incident_sol_rad = SOLAR_FLUX * inv_rel_sun_dist * earth_norm_comp;  //MJ/m^2/day
+                              cos(sunset_hr_ang) * cos(latitude) * sin(sunset_hr_ang);          
+    double sol_rad_flux     = SOLAR_FLUX * inv_rel_sun_dist * earth_norm_comp;  // MJ/m^2/day
 
     // Get reference ET from Hargreaves & Samani, 1985
     double mean_temp_degC = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
-    double ref_ET         = fmax(0, 0.0023 * incident_sol_rad * (mean_temp_degC + 17.8) * sqrt(fmax(0, weather->max_temp_degC - weather->min_temp_degC)));
-    double crop_coeff     = 1.0;
-    double crop_ET        = crop_coeff * ref_ET;
+    double sol_rad_evap   = sol_rad_flux / FLUX_TO_VAP;
+    double ref_ET         = fmax(0, 0.0023 * sol_rad_evap * (mean_temp_degC + 17.8) * sqrt(fmax(0, weather->max_temp_degC - weather->min_temp_degC)));
+    double crop_Kc        = 1.0; //
+    double crop_ET        = crop_Kc * crop_Kc;
 }
 
 // Process and update soil column state for current timestep
