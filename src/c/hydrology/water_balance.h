@@ -53,11 +53,11 @@ typedef struct zone_parameters {
 } zone_parameters;
 
 // Locality data
-typedef struct locality {
-    double       latitude_deg;
+typedef struct locality_data {
+    double       lat_deg;
+    double       long_deg;
     PPR_STATES   state;
-    CROP_OPTIONS crop;
-} locality;
+} locality_data;
 
 // Environ state for timestep
 typedef struct environ_update {
@@ -65,6 +65,7 @@ typedef struct environ_update {
     double min_temp_degC;  // Minimum temperature for timestep, degrees Celsius
     double max_temp_degC;  // Maximum temperature for timestep, degrees Celsius
     int    day_of_year;    // 1->366
+    CROP_OPTIONS crop;     // Dominant crop in quarter, variable over time
 } environ_update;
 
 // Soil state values that need to persist between timesteps
@@ -109,10 +110,10 @@ void process_percolation(soil_column_state * soil_state, const environ_update * 
 
 void process_tile_drainage(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom);
 
-void process_evapotranspiration(const environ_update * environ, double latitude_deg);
+void process_evapotranspiration(const environ_update * environ, const locality_data * locality);
 
 void process_water_state(soil_column_state * soil_state, const environ_update * weather_array, const tile_geometry * tile_geom);
 
-void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const environ_update * weather_array, wb_outputs * outputs);
+void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const environ_update * environ_array, const locality_data * locality, wb_outputs * outputs);
 
 #endif
