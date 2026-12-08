@@ -6,10 +6,11 @@
 
 const KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
 {
-    // Crop lookup table from FAO-56 Table 12:
+    // Crop lookup table from FAO-56 Table 12 & Table 11*:
     // "Single (time-averaged) crop coefficients, Kc, and mean maximum plant heights for non-stressed,
     //  well-managed crops in subhumid climates (RHmin ~= 45%, u2 ~= 2 m/s) for use with the FAO
     //  Penman-Monteith ETo."
+    // * Entries with asterisks estimate fractions from Table 11 to fill in missing FAO-56 data.
     static const KC_ROW KC_CROP_LOOKUP[CROP_COUNT] = {
                                                          /*|--------- FAO-56 TABLE 12 ---------|--------- FAO-56 TABLE 11 ---------|    |-------- NASS STATES --------|-------------------- COMMENTS -------------------|*/
       /*|                  CROP NAME                   |   | Kc ini | Kc mid | Kc end | Hmax m | fL ini | fL dev | fL mid | fL lt  |    | IA | MN | MT | NE | ND | SD | FAO-56 T11 Basis     | Notes                    |*/
@@ -99,7 +100,7 @@ const KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
         [CROP_RICE                                     ] = { 1.05   , 1.20   , 0.75   , 1.00   , 0.200  , 0.200  , 0.400  , 0.200  }, /*|    |    |    |    |    |    |                      |*/ // Kc_end: 0.90-0.60
 
         // j. Forages
-        [CROP_ALFALFA_HAY_AVG                          ] = { 0.40   , 0.95   , 0.90   , 0.70   , 0.000  , 0.000  , 0.000  , 0.000  }, /*|  X |  X |  X |  X |  X |  X | Total season (var.)  |*/
+        [CROP_ALFALFA_HAY_AVG                          ] = { 0.40   , 0.95   , 0.90   , 0.70   , 0.061  , 0.182  , 0.696  , 0.061  }, /*|  X |  X |  X |  X |  X |  X | Total season (var.)* |*/ // * Est. 10/30/115/10 d (Table 11 lists 10/30/var./var.)
         [CROP_ALFALFA_HAY_INDIVIDUAL                   ] = { 0.40   , 1.20   , 1.15   , 0.70   , 0.134  , 0.400  , 0.333  , 0.133  }, /*|    |    |    |    |    |    |                      |*/
         [CROP_ALFALFA_SEED                             ] = { 0.40   , 0.50   , 0.50   , 0.70   , 0.000  , 0.000  , 0.000  , 0.000  }, /*|    |    |    |    |    |    |                      |*/
         [CROP_BERMUDA_HAY_AVG                          ] = { 0.55   , 1.00   , 0.85   , 0.35   , 0.074  , 0.111  , 0.556  , 0.259  }, /*|    |    |    |    |    |    |                      |*/
@@ -201,15 +202,16 @@ const STATE_CROP_ROW * state_crop_row_lookup(PPR_STATES state, CROP_OPTIONS crop
 
 const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_size)
 {
-    // USDA NASS Agricultural Handbook No. 628 (October 2010)
+    // USDA NASS Agricultural Handbook No. 628 (October 2010)*
     // DOY_NA indicates (NA) in NASS table.
+    // * Alfalfa rows marked with asterisk populate P_15 = P_85 = H_5 - 40
 
     // Iowa (p. 39)
     static const STATE_CROP_ROW IA_SC[] = {
     /*  | CROP                      | ACRES 2009 | P_5 | P_15 | P_85 | P_95| H_5 | H_15 | H_85 | H_95| */
         { CROP_MAIZE_FIELD          , 13400000U  , 109 , 115  , 138  , 146 , 264 , 278  , 313  , 325 }, // Corn for grain
         // { CROP_MAIZE_SILAGE      ,   220000U  , 109 , 115  , 138  , 174 , 227 , 237  , 263  , 268 }, // Corn for silage (no separate FAO-56 Table 12 enum)
-        { CROP_ALFALFA_HAY_AVG      ,   920000U  ,   0 ,   0  ,   0  ,   0 , 144 , 150  , 258  , 272 }, // Hay, alfalfa
+        { CROP_ALFALFA_HAY_AVG      ,   920000U  ,   0 , 104  , 104  ,   0 , 144 , 272  , 272  , 272 }, // Hay, alfalfa* (NASS P=NA, H_15/85=150/258)
         // { CROP_HAY_OTHER         ,   300000U  ,   0 ,   0  ,   0  ,   0 , 156 , 165  , 229  , 246 }, // Hay, other (no separate FAO-56 Table 12 enum)
         { CROP_OATS                 ,    95000U  ,  84 ,  92  , 122  , 133 , 190 , 198  , 217  , 223 }, // Oats, spring
         { CROP_SOYBEANS             ,  9530000U  , 122 , 128  , 153  , 167 , 264 , 271  , 293  , 304 }, // Soybeans
@@ -223,7 +225,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
         { CROP_BEANS_DRY_PULSES     ,   140000U  , 127 , 134  , 158  , 169 , 241 , 248  , 282  , 290 }, // Beans, dry edible
         { CROP_MAIZE_FIELD          ,  7150000U  , 112 , 116  , 139  , 149 , 270 , 281  , 312  , 327 }, // Corn for grain
         // { CROP_MAIZE_SILAGE      ,   380000U  , 112 , 116  , 139  , 149 , 239 , 247  , 278  , 287 }, // Corn for silage
-        { CROP_ALFALFA_HAY_AVG      ,  1300000U  ,   0 ,   0  ,   0  ,   0 , 145 ,   0  ,   0  , 267 }, // Hay, alfalfa
+        { CROP_ALFALFA_HAY_AVG      ,  1300000U  ,   0 , 105  , 105  ,   0 , 145 , 267  , 267  , 267 }, // Hay, alfalfa* (NASS P=NA, H_15/85=NA)
         // { CROP_HAY_OTHER         ,   750000U  ,   0 ,   0  ,   0  ,   0 , 156 ,   0  ,   0  , 242 }, // Hay, other
         { CROP_OATS                 ,   170000U  , 101 , 109  , 135  , 146 , 202 , 207  , 236  , 247 }, // Oats, spring
         { CROP_POTATO               ,    45000U  , 110 , 115  , 150  , 161 , 227 , 241  , 285  , 293 }, // Potatoes, fall
@@ -241,7 +243,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
         { CROP_BEANS_DRY_PULSES     ,    11500U  , 125 , 130  , 154  , 160 , 239 , 246  , 275  , 284 }, // Beans, dry edible
         { CROP_MAIZE_FIELD          ,    26000U  , 116 , 124  , 148  , 155 , 277 , 298  , 337  , 342 }, // Corn for grain
         // { CROP_MAIZE_SILAGE      ,    45000U  , 116 , 124  , 148  , 155 , 238 , 249  , 274  , 283 }, // Corn for silage
-        { CROP_ALFALFA_HAY_AVG      ,  1700000U  ,   0 ,   0  ,   0  ,   0 , 169 ,   0  ,   0  , 266 }, // Hay, alfalfa
+        { CROP_ALFALFA_HAY_AVG      ,  1700000U  ,   0 , 129  , 129  ,   0 , 169 , 266  , 266  , 266 }, // Hay, alfalfa* (NASS P=NA, H_15/85=NA)
         // { CROP_HAY_OTHER         ,   800000U  ,   0 ,   0  ,   0  ,   0 , 171 ,   0  ,   0  , 280 }, // Hay, other
         { CROP_OATS                 ,    32000U  , 108 , 116  , 148  , 156 , 220 , 227  , 252  , 265 }, // Oats, spring
         { CROP_POTATO               ,     9700U  , 127 , 137  , 158  , 164 , 262 , 265  , 296  , 304 }, // Potatoes, fall
@@ -256,7 +258,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
     /*  | CROP                      | ACRES 2009 | P_5 | P_15 | P_85 | P_95| H_5 | H_15 | H_85 | H_95| */
         { CROP_BEANS_DRY_PULSES     ,   115000U  , 141 , 147  , 167  , 172 , 246 , 256  , 282  , 292 }, // Beans, dry edible
         { CROP_MAIZE_FIELD          ,  8850000U  , 109 , 117  , 135  , 141 , 261 , 277  , 314  , 324 }, // Corn for grain
-        { CROP_ALFALFA_HAY_AVG      ,   950000U  ,   0 ,   0  ,   0  ,   0 , 139 ,   0  ,   0  , 288 }, // Hay, alfalfa
+        { CROP_ALFALFA_HAY_AVG      ,   950000U  ,   0 ,  99  ,  99  ,   0 , 139 , 288  , 288  , 288 }, // Hay, alfalfa* (NASS P=NA, H_15/85=NA)
         // { CROP_HAY_OTHER         ,  1750000U  ,   0 ,   0  ,   0  ,   0 , 156 ,   0  ,   0  , 263 }, // Hay, other
         { CROP_OATS                 ,    30000U  ,  85 ,  91  , 114  , 123 , 185 , 191  , 211  , 219 }, // Oats, spring
         { CROP_SORGHUM_GRAIN        ,   140000U  , 129 , 136  , 160  , 167 , 269 , 281  , 312  , 321 }, // Sorghum for grain
@@ -274,7 +276,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
         { CROP_MAIZE_FIELD          ,  1740000U  , 116 , 122  , 148  , 155 , 271 , 281  , 323  , 340 }, // Corn for grain
         // { CROP_MAIZE_SILAGE      ,   170000U  , 116 , 122  , 148  , 155 , 239 , 249  , 278  , 287 }, // Corn for silage
         { CROP_FLAX                 ,   293000U  , 120 , 127  , 154  , 163 , 229 , 238  , 276  , 288 }, // Flaxseed
-        { CROP_ALFALFA_HAY_AVG      ,  1780000U  ,   0 ,   0  ,   0  ,   0 , 161 ,   0  ,   0  , 249 }, // Hay, alfalfa
+        { CROP_ALFALFA_HAY_AVG      ,  1780000U  ,   0 , 121  , 121  ,   0 , 161 , 249  , 249  , 249 }, // Hay, alfalfa* (NASS P=NA, H_15/85=NA)
         // { CROP_HAY_OTHER         ,  1180000U  ,   0 ,   0  ,   0  ,   0 , 170 ,   0  ,   0  , 245 }, // Hay, other
         { CROP_OATS                 ,   165000U  , 109 , 116  , 145  , 154 , 209 , 217  , 248  , 261 }, // Oats, spring
         { CROP_POTATO               ,    75000U  , 118 , 125  , 150  , 157 , 245 , 253  , 280  , 289 }, // Potatoes, fall
@@ -292,7 +294,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
         { CROP_BARLEY               ,    22000U  ,  96 , 104  , 137  , 144 , 201 , 208  , 231  , 239 }, // Barley, spring
         { CROP_MAIZE_FIELD          ,  4680000U  , 116 , 122  , 147  , 161 , 267 , 279  , 320  , 337 }, // Corn for grain
         // { CROP_MAIZE_SILAGE      ,   250000U  , 116 , 122  , 147  , 161 , 236 , 246  , 278  , 287 }, // Corn for silage
-        { CROP_ALFALFA_HAY_AVG      ,  2500000U  ,   0 ,   0  ,   0  ,   0 , 149 , 156  , 255  , 263 }, // Hay, alfalfa
+        { CROP_ALFALFA_HAY_AVG      ,  2500000U  ,   0 , 109  , 109  ,   0 , 149 , 263  , 263  , 263 }, // Hay, alfalfa* (NASS P=NA, H_15/85=156/255)
         // { CROP_HAY_OTHER         ,  1300000U  ,   0 ,   0  ,   0  ,   0 , 162 , 171  , 226  , 236 }, // Hay, other
         { CROP_OATS                 ,    90000U  ,  93 , 100  , 135  , 143 , 195 , 202  , 227  , 235 }, // Oats, spring
         { CROP_SORGHUM_GRAIN        ,   120000U  , 131 , 140  , 171  , 181 , 264 , 274  , 310  , 321 }, // Sorghum for grain
