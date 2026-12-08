@@ -217,6 +217,10 @@ void process_tile_drainage(soil_column_state * soil_state, const environ_update 
 // Following FAO-56 and Hargreaves & Samani, 1985
 void process_evapotranspiration(soil_column_state * soil_state, const environ_update * environ, const locality_data * locality)
 {
+    // Exit if frozen
+    double mean_temp_degC = (environ->min_temp_degC + environ->max_temp_degC) / 2.0;
+    if (mean_temp_degC <= 0.0 || soil_state->snow_water_eq_mm > 0.0) return;
+
     // Calculate solar radiation
     double inv_rel_sun_dist = 1.0 + 0.033 * cos(RAD_PER_DAY * environ->day_of_year);  // m
     double solar_dec        = 0.409 * sin(RAD_PER_DAY * environ->day_of_year - 1.39); // Radians
@@ -227,14 +231,10 @@ void process_evapotranspiration(soil_column_state * soil_state, const environ_up
     double sol_rad_flux     = SOLAR_FLUX * inv_rel_sun_dist * earth_norm_comp;        // MJ/m^2/day
 
     // Get reference ET from Hargreaves & Samani, 1985
-    double mean_temp_degC = (environ->min_temp_degC + environ->max_temp_degC) / 2.0;
     double sol_rad_evap   = sol_rad_flux / FLUX_TO_VAP;
     double ref_ET         = fmax(0, 0.0023 * sol_rad_evap * (mean_temp_degC + 17.8) * sqrt(fmax(0.0, environ->max_temp_degC - environ->min_temp_degC)));
     double crop_Kc        = kc_interp(locality->state, environ->crop, environ->day_of_year); //
     double crop_ET        = ref_ET * crop_Kc;
-
-    // Exit if frozen
-    if (mean_temp_degC <= 0.0 || soil_state->snow_water_eq_mm > 0.0) return;
 
     // Get the max height and kc to find difference with bare soil
     const zone_parameters * zp = soil_state->zone_params;
