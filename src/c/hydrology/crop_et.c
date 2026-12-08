@@ -8,7 +8,8 @@ const KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
     // well-managed crops in subhumid climates (RHmin ~= 45%, u2 ~= 2 m/s) for use with the FAO
     // Penman-Monteith ETo.
     static const KC_ROW KC_CROP_LOOKUP[CROP_COUNT] = {
-    /*|                   CROP NAME                  |   | Kc ini | Kc mid | Kc end | Hmax m |*/
+                                                       /*|--------- FAO-56 TABLE 12 ---------|--------- FAO-56 TABLE 11 ---------|
+    /*|                   CROP NAME                  |   | Kc ini | Kc mid | Kc end | Hmax m | fL ini | fL dev | fL mid | fL lt  |*/
 
         // a. Small Vegetables (group Kc_ini = 0.7)
         [CROP_BROCCOLI                                 ] = { 0.70   , 1.05   , 0.95   , 0.30   },
