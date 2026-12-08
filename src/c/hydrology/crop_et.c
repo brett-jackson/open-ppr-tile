@@ -1,5 +1,6 @@
 #include "crop_et.h"
 #include <stddef.h>
+#include <stdio.h>
 
 const KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
 {
@@ -337,9 +338,66 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
     return lookup;
 }
 
-double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int day_of_year)
+double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
 {
-    double kc = 0;
-    return kc;
+    double kc_est = 0.0;
+
+    // Look up crop planting/harvesting times for a state and crop
+    const STATE_CROP_ROW * sc_row = state_crop_row_lookup(state, crop);
+    if(!sc_row)
+    {
+        fprintf(stderr, "No STATE_CROP_ROW entry for state %d, crop %d\n",state,crop);
+    }
+    // Interpolate start/end date
+    int start_doy  = (sc_row->planted_15_pct + sc_row->planted_85_pct) / 2.0; // Probably most accurate without tail distributions
+    int end_doy    = (sc_row->harvested_15_pct + sc_row->harvested_85_pct) / 2.0; 
+    int span_days = 1;
+    int doy_span = 0;
+    if(end_doy >= start_doy) // No wrap
+    {
+        span_days = end_doy - start_doy;
+        doy_span  = ((doy >= start_doy) && (doy <= end_doy)) ? (doy - start_doy) : 0;
+    }
+    else // Wrap
+    {
+        span_days = 365 - start_doy + end_doy;
+        doy_span  = ((doy >= start_doy) || (doy <= end_doy)) ? ((doy + (365 - start_doy)) % 365) : 0;
+    }
+    float doy_frac = (span_days > 0) ? ((float) doy_span / span_days) : 0.0;
+    
+    /* Short circuit to default for bare soil if outside of span */
+    if(doy_span == 0)
+    {
+        return KC_DEFAULT;
+    }
+    
+    // Look up Kc development throughout the season
+    const KC_ROW * kc_row = kc_row_lookup(crop);
+    if(!kc_row)
+    {
+        fprintf(stderr, "No KC_ROW entry for crop %d\n",crop);
+    }
+
+    // Find Kc interp range
+    if(doy_frac < kc_row->fL_ini)
+    {
+        kc_est = kc_row->kc_ini;
+    }
+    else if(doy_frac < kc_row->fL_ini + kc_row->fL_dev)
+    {
+        kc_est = fmin((doy_frac - kc_row->fL_ini) * (kc_row->fL_mid - kc_row->fL_ini) / kc_row->fL_dev, kc_row->kc_mid);
+    }
+    else if(doy_frac < kc_row->fL_ini + kc_row->fL_dev + kc_row->fL_mid)
+    {
+        kc_est = kc_row->kc_mid;
+    }
+    else
+    {
+        kc_est = fmax((doy_frac - (1 - kc_row->fL_late)) * (kc_row->kc_end - kc_row->kc_mid) / kc_row->fL_late, kc_row->fL_late);
+    }
+    
+    
+    
+    return kc_est;
 }
 

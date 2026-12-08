@@ -3,6 +3,9 @@
 
 #include <stdint.h>
 
+// Standard values
+#define KC_DEFAULT  0.3
+
 // FAO-56 Table 12 Crops
 typedef enum CROP_OPTIONS {
     // a. Small Vegetables

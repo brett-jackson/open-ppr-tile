@@ -234,7 +234,7 @@ void process_evapotranspiration(const environ_update * environ, const locality_d
 }
 
 // Process and update soil column state for current timestep
-void process_water_state(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom)
+void process_water_state(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom, const locality_data * locality)
 {
     // Update soil column state for this timestep
     // Ordering is NOT commutative
@@ -283,8 +283,8 @@ void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, 
         /*
         ** Process tiled and undrained states for this day
         */
-        process_water_state(&td_soil_state, &weather_array[day], &td_tile_geom); // Process tiled state with new inputs
-        process_water_state(&ud_soil_state, &weather_array[day], &ud_tile_geom); // Process undrained state with new inputs
+        process_water_state(&td_soil_state, &environ_array[day], &td_tile_geom, locality); // Process tiled state with new inputs
+        process_water_state(&ud_soil_state, &environ_array[day], &ud_tile_geom, locality); // Process undrained state with new inputs
         
         /*
         ** Calculate saturation fraction for paired states
