@@ -742,3 +742,299 @@ filter_stable_cropland <- function(
         stats       = stats
     ))
 }
+
+# -----------------------------------------------------------------------
+# Annual Per-Quarter CDL Crop History (2008-2025, Native 30 m CropScape)
+# -----------------------------------------------------------------------
+
+# Fast vectorized modal cultivated CDL code per quarter (1..n_qtr)
+# Returns integer vector of length n_qtr (0L if no cultivated stencil point)
+fast_modal_cultivated_cdl <- function(pts_qtr, codes, n_qtr) {
+    out <- integer(n_qtr)
+    keep <- !is.na(codes) & codes > 0L & !(codes %in% NON_CROP_CDL)
+    if (!any(keep)) return(out)
+
+    q <- pts_qtr[keep]
+    c_val <- codes[keep]
+    ord <- order(q, c_val)
+    q <- q[ord]
+    c_val <- c_val[ord]
+
+    n <- length(q)
+    is_new <- c(TRUE, q[-1L] != q[-n] | c_val[-1L] != c_val[-n])
+    run_starts <- which(is_new)
+    run_ends   <- c(run_starts[-1L] - 1L, n)
+    run_len    <- run_ends - run_starts + 1L
+    run_q      <- q[run_starts]
+    run_c      <- c_val[run_starts]
+
+    ord2 <- order(run_q, -run_len, run_c)
+    run_q <- run_q[ord2]
+    run_c <- run_c[ord2]
+    first_in_q <- !duplicated(run_q)
+    out[run_q[first_in_q]] <- run_c[first_in_q]
+    return(out)
+}
+
+# Resolve USDA NASS CropScape state-year GeoTIFF URL (native 30 m, EPSG:5070)
+cropscape_cdl_url <- function(year, state_fips, retries = 4L) {
+    direct_url <- sprintf(
+        "https://nassgeodata.gmu.edu/webservice/nass_data_cache/byfips/CDL_%d_%s.tif",
+        as.integer(year), state_fips
+    )
+    rc <- system2(
+        "curl",
+        c("-sS", "-I", "--fail", "--connect-timeout", "20", "--max-time", "30", shQuote(direct_url)),
+        stdout = FALSE, stderr = FALSE
+    )
+    if (identical(rc, 0L)) return(direct_url)
+
+    api_url <- sprintf(
+        "https://nassgeodata.gmu.edu/axis2/services/CDLService/GetCDLFile?year=%d&fips=%s",
+        as.integer(year), state_fips
+    )
+    for (attempt in seq_len(retries)) {
+        resp <- tryCatch(
+            system2(
+                "curl",
+                c("-sS", "--fail", "--connect-timeout", "30", "--max-time", "60", shQuote(api_url)),
+                stdout = TRUE, stderr = FALSE
+            ),
+            error = function(e) character(0)
+        )
+        txt <- paste(resp, collapse = "")
+        m <- regmatches(txt, regexec("<returnURL>([^<]+)</returnURL>", txt))[[1L]]
+        if (length(m) >= 2L && nzchar(m[2L])) return(m[2L])
+        Sys.sleep(2 * attempt)
+    }
+    stop(sprintf("[CDL history] Failed to get CropScape URL for year=%d state_fips=%s", year, state_fips))
+}
+
+# Download a state-year CropScape GeoTIFF atomically
+download_cropscape_tif <- function(url, dest_path, retries = 4L) {
+    tmp_path <- paste0(dest_path, ".part")
+    for (attempt in seq_len(retries)) {
+        unlink(tmp_path)
+        rc <- system2(
+            "curl",
+            c("-sS", "--fail", "--retry", "2", "--connect-timeout", "30", "--max-time", "600",
+              "-o", shQuote(tmp_path), shQuote(url))
+        )
+        if (identical(rc, 0L) && file.exists(tmp_path) && file.info(tmp_path)$size > 100000) {
+            file.rename(tmp_path, dest_path)
+            return(invisible(dest_path))
+        }
+        unlink(tmp_path)
+        Sys.sleep(3 * attempt)
+    }
+    stop(sprintf("[CDL history] Failed to download GeoTIFF from %s", url))
+}
+
+# Fetch and cache annual per-quarter CDL crop history (2008-2025) for any missing counties
+fetch_cdl_crop_history <- function(
+    quarters,
+    grid_points,
+    years = 2008L:2025L,
+    cache_dir = "data/cdl/crop_history",
+    tmp_dir = file.path(tempdir(), "cdl_cropscape"),
+    force_refresh = FALSE,
+    verbose = TRUE
+) {
+    dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+    years <- sort(unique(as.integer(years)))
+    yr_cols <- paste0("cdl_", years)
+
+    q_df <- if (inherits(quarters, "sf")) st_drop_geometry(quarters) else as.data.frame(quarters)
+    geoids <- sort(unique(as.character(q_df$GEOID)))
+    out_paths <- file.path(cache_dir, paste0(geoids, "_crop_history.parquet"))
+
+    missing_mask <- if (isTRUE(force_refresh)) rep(TRUE, length(geoids)) else !file.exists(out_paths)
+    missing_geoids <- geoids[missing_mask]
+
+    if (length(missing_geoids) == 0L) {
+        if (isTRUE(verbose)) {
+            message(sprintf(
+                "[CDL history] All %d counties already cached in '%s'.",
+                length(geoids), cache_dir
+            ))
+        }
+        return(invisible(list(cached = length(geoids), fetched = 0L, cache_dir = cache_dir)))
+    }
+
+    if (is.null(grid_points)) {
+        stop(sprintf(
+            "[CDL history] %d counties missing from '%s'; pass `grid_points` to fetch them.",
+            length(missing_geoids), cache_dir
+        ))
+    }
+
+    dir.create(tmp_dir, recursive = TRUE, showWarnings = FALSE)
+    p_df <- if (inherits(grid_points, "sf")) st_drop_geometry(grid_points) else as.data.frame(grid_points)
+    pts_all <- extract_pts_5070(grid_points)
+    p_df$.x_5070 <- pts_all[, 1L]
+    p_df$.y_5070 <- pts_all[, 2L]
+
+    # Group missing counties by 2-digit state FIPS so each state-year GeoTIFF is downloaded once
+    state_fips_vec <- substr(missing_geoids, 1L, 2L)
+    unique_states <- sort(unique(state_fips_vec))
+    t_start <- proc.time()[["elapsed"]]
+
+    if (isTRUE(verbose)) {
+        message(sprintf(
+            "[CDL history] Fetching %d-%d native 30m CDL for %d missing counties across %d state(s)...",
+            min(years), max(years), length(missing_geoids), length(unique_states)
+        ))
+    }
+
+    for (fips in unique_states) {
+        st_geoids <- missing_geoids[state_fips_vec == fips]
+        q_idx_st <- which(q_df$GEOID %in% st_geoids)
+        if (length(q_idx_st) == 0L) next
+
+        # Remap global qtr_idx -> local 1..n_st_q index
+        n_st_q <- length(q_idx_st)
+        global_to_local <- integer(nrow(q_df))
+        global_to_local[q_idx_st] <- seq_len(n_st_q)
+
+        p_local_q <- global_to_local[as.integer(p_df$qtr_idx)]
+        p_keep <- p_local_q > 0L
+        pts_mat <- cbind(p_df$.x_5070[p_keep], p_df$.y_5070[p_keep])
+        pts_qtr <- p_local_q[p_keep]
+
+        st_q <- q_df[q_idx_st, , drop = FALSE]
+        yr_mat <- matrix(0L, nrow = n_st_q, ncol = length(years))
+        colnames(yr_mat) <- yr_cols
+
+        for (yi in seq_along(years)) {
+            yr <- years[yi]
+            t_yr <- proc.time()[["elapsed"]]
+            tif_url  <- cropscape_cdl_url(yr, fips)
+            tif_path <- file.path(tmp_dir, sprintf("CDL_%d_%s.tif", yr, fips))
+            on.exit(unlink(tif_path), add = TRUE)
+            download_cropscape_tif(tif_url, tif_path)
+
+            r <- rast(tif_path)
+            levels(r) <- NULL
+            raw_codes <- as.integer(terra::extract(r, pts_mat)[[1L]])
+            yr_mat[, yi] <- fast_modal_cultivated_cdl(pts_qtr, raw_codes, n_st_q)
+            rm(r, raw_codes)
+            unlink(tif_path)
+
+            if (isTRUE(verbose)) {
+                message(sprintf(
+                    "  [CDL history FIPS %s %d] %.1fs | %.1f%% quarters cultivated",
+                    fips, yr, proc.time()[["elapsed"]] - t_yr, 100 * mean(yr_mat[, yi] > 0L)
+                ))
+            }
+        }
+
+        n_cult_yrs <- as.integer(rowSums(yr_mat > 0L))
+        long_q <- rep(seq_len(n_st_q), times = ncol(yr_mat))
+        cdl_modal <- fast_modal_cultivated_cdl(long_q, as.integer(yr_mat), n_st_q)
+        miss_modal <- cdl_modal == 0L
+        if (any(miss_modal) && ("cdl_latest" %in% names(st_q))) {
+            cdl_modal[miss_modal] <- as.integer(st_q$cdl_latest[miss_modal])
+        }
+
+        full_df <- cbind(
+            st_q[, c("GEOID", "unit_key"), drop = FALSE],
+            as.data.frame(yr_mat),
+            data.frame(cdl_modal = cdl_modal, n_cult_yrs_08_25 = n_cult_yrs)
+        )
+
+        split_idx <- split(seq_len(n_st_q), full_df$GEOID)
+        for (g in st_geoids) {
+            idx <- split_idx[[g]]
+            out_p <- file.path(cache_dir, paste0(g, "_crop_history.parquet"))
+            tmp_p <- paste0(out_p, ".tmp")
+            sub_df <- if (is.null(idx)) full_df[0L, , drop = FALSE] else full_df[idx, , drop = FALSE]
+            write_parquet(sub_df, tmp_p)
+            file.rename(tmp_p, out_p)
+        }
+    }
+
+    if (isTRUE(verbose)) {
+        message(sprintf(
+            "[CDL history] Fetched %d counties (%d already cached) in %.1fs.",
+            length(missing_geoids), length(geoids) - length(missing_geoids),
+            proc.time()[["elapsed"]] - t_start
+        ))
+    }
+
+    return(invisible(list(
+        cached    = length(geoids) - length(missing_geoids),
+        fetched   = length(missing_geoids),
+        cache_dir = cache_dir
+    )))
+}
+
+# Load cached per-county CDL crop history Parquets into one data.frame
+load_cdl_crop_history <- function(cache_dir = "data/cdl/crop_history", geoids = NULL) {
+    if (!dir.exists(cache_dir)) {
+        stop(sprintf("CDL crop history cache directory '%s' does not exist.", cache_dir))
+    }
+    if (is.null(geoids)) {
+        files <- sort(list.files(cache_dir, pattern = "_crop_history\\.parquet$", full.names = FALSE))
+        geoids <- sub("_crop_history\\.parquet$", "", files)
+    }
+    geoids <- unique(as.character(geoids))
+    parts <- vector("list", length(geoids))
+    for (k in seq_along(geoids)) {
+        p <- file.path(cache_dir, paste0(geoids[k], "_crop_history.parquet"))
+        if (!file.exists(p)) {
+            stop(sprintf("Missing CDL crop history Parquet for GEOID '%s' in '%s'", geoids[k], cache_dir))
+        }
+        parts[[k]] <- as.data.frame(read_parquet(p))
+    }
+    out <- as.data.frame(dplyr::bind_rows(parts))
+    rownames(out) <- NULL
+    return(out)
+}
+
+# Ensure annual CDL crop history (2008-2025) is cached and attach columns onto `quarters`
+attach_cdl_crop_history <- function(
+    quarters,
+    grid_points = NULL,
+    years = 2008L:2025L,
+    cache_dir = "data/cdl/crop_history",
+    force_refresh = FALSE,
+    verbose = TRUE
+) {
+    t0 <- proc.time()[["elapsed"]]
+    if (nrow(quarters) == 0L) return(quarters)
+
+    fetch_cdl_crop_history(
+        quarters      = quarters,
+        grid_points   = grid_points,
+        years         = years,
+        cache_dir     = cache_dir,
+        force_refresh = force_refresh,
+        verbose       = verbose
+    )
+
+    q_geoids <- unique(as.character(quarters$GEOID))
+    hist_df <- load_cdl_crop_history(cache_dir = cache_dir, geoids = q_geoids)
+
+    idx <- match(quarters$unit_key, hist_df$unit_key)
+    n_miss <- sum(is.na(idx))
+    if (n_miss > 0L) {
+        warning(sprintf(
+            "[CDL history] %d/%d quarters had no matching unit_key in '%s'.",
+            n_miss, nrow(quarters), cache_dir
+        ))
+    }
+
+    attach_cols <- setdiff(names(hist_df), c("GEOID", "unit_key"))
+    for (col in attach_cols) {
+        quarters[[col]] <- hist_df[[col]][idx]
+    }
+
+    if (isTRUE(verbose)) {
+        message(sprintf(
+            "[CDL history] Attached %d columns onto %s quarters (%.2fs).",
+            length(attach_cols), format(nrow(quarters), big.mark = ","),
+            proc.time()[["elapsed"]] - t0
+        ))
+    }
+    return(quarters)
+}
