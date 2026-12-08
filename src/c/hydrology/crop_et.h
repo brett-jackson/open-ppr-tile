@@ -169,6 +169,7 @@ typedef enum PPR_STATES
 {
     IOWA,
     MINNESOTA,
+    MONTANA,
     NEBRASKA,
     NORTH_DAKOTA,
     SOUTH_DAKOTA,
@@ -176,11 +177,7 @@ typedef enum PPR_STATES
     PPR_STATE_COUNT
 } PPR_STATES;
 
-#define IA_CROP_COUNT 50
-#define MN_CROP_COUNT 50
-#define NE_CROP_COUNT 50
-#define ND_CROP_COUNT 50
-#define SD_CROP_COUNT 50
+#define DOY_NA 0U
 
 typedef struct KC_ROW {
     double kc_ini;
@@ -207,7 +204,7 @@ typedef struct STATE_CROP_ROW {
 
 /* Functions */
 const KC_ROW * kc_row_lookup(CROP_OPTIONS crop);
-const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state);
+const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_size);
 const STATE_CROP_ROW * state_crop_row_lookup(PPR_STATES state, CROP_OPTIONS crop);
 double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int day_of_year);
 
