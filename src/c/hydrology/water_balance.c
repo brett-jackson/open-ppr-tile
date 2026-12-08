@@ -51,10 +51,11 @@ double get_water_table_depth_mm(const soil_column_state * soil_state, int * zone
 void process_snow_melt(soil_column_state * soil_state, const weather_timestep * weather, const double melt_threshold_deg_C, const double melt_factor)
 {
     double max_snow_melt_mm = 0.0;
-    double delta_temp_degC  = weather->mean_temp_degC - melt_threshold_deg_C; // Amount daily temp is above melt threshold on average
+    double mean_temp_degC   = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
+    double delta_temp_degC  = mean_temp_degC - melt_threshold_deg_C; // Amount daily temp is above melt threshold on average
 
     // Calculate snow melt above threshold
-    if(delta_temp_degC > 0.0 && weather->mean_temp_degC > 0.0)
+    if(delta_temp_degC > 0.0 && mean_temp_degC> 0.0)
     {
         max_snow_melt_mm = melt_factor*delta_temp_degC;
     }
@@ -73,7 +74,8 @@ void process_snow_melt(soil_column_state * soil_state, const weather_timestep * 
 void process_precipitation(soil_column_state * soil_state, const weather_timestep * weather)
 {
     // Calculate change in SWE. Can explore intraday temperature variations eventually, but this suffices for now.
-    if(weather->mean_temp_degC <= 0.0) // All precip in freezing mean daily temperatures added as snow water equivalent
+    double mean_temp_degC = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
+    if(mean_temp_degC <= 0.0) // All precip in freezing mean daily temperatures added as snow water equivalent
     {
         soil_state->snow_water_eq_mm += weather->precip_mm;
         soil_state->snow_water_eq_mm += soil_state->surface_water_mm; // Freeze surface water
@@ -135,7 +137,8 @@ void process_percolation(soil_column_state * soil_state, const weather_timestep 
     // Convenient pointer for zone parameters
     const zone_parameters * zp = soil_state->zone_params;
     // Short circuit if frozen, for now
-    if(weather->mean_temp_degC <= 0.0) return;
+    double mean_temp_degC = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
+    if(mean_temp_degC <= 0.0) return;
     for(uint8_t zone = 0; zone < zp->zone_count; zone++)
     {
         // Get zone height, mm
@@ -183,7 +186,8 @@ void process_tile_drainage(soil_column_state * soil_state, const weather_timeste
     const zone_parameters * zp = soil_state->zone_params;
 
     // Short circuit if frozen, for now
-    if(weather->mean_temp_degC <= 0.0) return;
+    double mean_temp_degC = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
+    if(mean_temp_degC <= 0.0) return;
 
     // Find water table depth
     int drain_zone = zp->zone_count-1;
@@ -206,6 +210,28 @@ void process_tile_drainage(soil_column_state * soil_state, const weather_timeste
     double sub_sat_mm   = drain_h_mm * fmax(0.0, zp->v_saturated[drain_zone] - zp->v_field_cap[drain_zone]); // Max saturation mm below drain
     double drainable_mm = fmax(0.0, soil_state->zone_water_mm[drain_zone] - (fc_mm + sub_sat_mm)); // All drain zone water, less field capacity part and below-tile saturation.
     soil_state->zone_water_mm[drain_zone] -= fmin(drainable_mm, drain_mm_day);
+}
+
+
+//
+
+// Following FAO-56 and Hargreaves & Samani, 1985
+void process_evapotranspiration(const weather_timestep * weather, int day_of_year, double latitude_deg)
+{
+    // Calculate solar radiation
+    double inv_rel_sun_dist = 1.0 + 0.033 * cos(RAD_PER_DAY * day_of_year);     // m
+    double solar_dec        = 0.409 * sin(RAD_PER_DAY * day_of_year - 1.39);    // Radians
+    double latitude         = latitude_deg * (RAD_PER_DEG);                     // Radians
+    double sunset_hr_ang    = acos(-tan(latitude) * solar_dec);                 // Radians
+    double earth_norm_comp  = sunset_hr_ang * sin(latitude)* sin(solar_dec) +   // Probably average daily component of radiation given incidence angle
+                              cos(sunset_hr_ang) * cos(latitude) * cos(sunset_hr_ang);          
+    double incident_sol_rad = SOLAR_FLUX * inv_rel_sun_dist * earth_norm_comp;  //MJ/m^2/day
+
+    // Get reference ET from Hargreaves & Samani, 1985
+    double mean_temp_degC = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
+    double ref_ET         = fmax(0, 0.0023 * incident_sol_rad * (mean_temp_degC + 17.8) * sqrt(fmax(0, weather->max_temp_degC - weather->min_temp_degC)));
+    double crop_coeff     = 1.0;
+    double crop_ET        = crop_coeff * ref_ET;
 }
 
 // Process and update soil column state for current timestep
