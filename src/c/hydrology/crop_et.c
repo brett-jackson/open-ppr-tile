@@ -351,8 +351,16 @@ double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
     const STATE_CROP_ROW * sc_row = state_crop_row_lookup(state, crop);
     if(!sc_row)
     {
-        fprintf(stderr, "No STATE_CROP_ROW entry for state %d, crop %d\n",state,crop);
-        return KC_DEFAULT;
+        // Try every other state for decent estimate of same crop
+        const STATE_CROP_ROW * fallback = NULL;
+        for(int state_try = 0; state_try < PPR_STATE_COUNT; state_try++)
+        {
+            if(state == (PPR_STATES)state_try) continue;
+            const STATE_CROP_ROW * row_try = state_crop_row_lookup((PPR_STATES)state_try, crop);
+            if (row_try && (!fallback || row_try->acres_2009 > fallback->acres_2009)) fallback = row_try;
+        }
+        sc_row = fallback;
+        if(!sc_row) return KC_DEFAULT;
     }
     // Interpolate start/end date
     int start_doy  = (sc_row->planted_15_pct + sc_row->planted_85_pct) / 2.0; // Probably most accurate without tail distributions
@@ -381,7 +389,6 @@ double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
     const KC_ROW * kc_row = kc_row_lookup(crop);
     if(!kc_row)
     {
-        fprintf(stderr, "No KC_ROW entry for crop %d\n",crop);
         return KC_DEFAULT;
     }
 
