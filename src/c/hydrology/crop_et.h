@@ -1,5 +1,5 @@
-#ifndef PENMAN_MONTEITH_H
-#define PENMAN_MONTEITH_H
+#ifndef CROP_ET_H
+#define CROP_ET_H
 
 // FAO-56 Table 12 Crops
 typedef enum CROP_OPTIONS {
