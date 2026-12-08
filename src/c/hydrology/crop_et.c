@@ -244,3 +244,10 @@ const STATE_CROP_ROW ** state_crop_table_lookup(PPR_STATES state, int * table_si
 
     return lookup;
 }
+
+double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int day_of_year)
+{
+    double kc = 0;
+    return kc;
+}
+

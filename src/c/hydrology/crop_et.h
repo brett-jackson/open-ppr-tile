@@ -209,5 +209,6 @@ typedef struct STATE_CROP_ROW {
 const KC_ROW * kc_row_lookup(CROP_OPTIONS crop);
 const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state);
 const STATE_CROP_ROW * state_crop_row_lookup(PPR_STATES state, CROP_OPTIONS crop);
+double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int day_of_year);
 
 #endif
