@@ -56,6 +56,11 @@ print("CDL cache loaded.")
 quarters <- cdl_filtered$quarters
 grid_points  <- cdl_filtered$grid_points
 
+# Attach annual CDL crop history (2008-2025); fetches any missing counties from CropScape
+print("Loading CDL crop history (2008-2025).")
+quarters <- attach_cdl_crop_history(quarters, grid_points)
+print("CDL crop history loaded.")
+
 ### CDL Dependent Steps ###
 # Load soils data
 print("Loading soils data.")
