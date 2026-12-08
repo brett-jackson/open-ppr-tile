@@ -15,6 +15,9 @@
 #define UM_PER_MM   1000.0       // Conversion to millimeters from micrometers
 #define S_PER_DAY  (24.0*3600.0) // Conversion to days from second
 #define FLOAT_EPS  (1e-6)        // Epsilon for float equality
+#define SOLAR_FLUX  37.5860314   // (0.0820 MJ/m^2/min)*(24*60)/pi
+#define RAD_PER_DEG 0.01745329   // pi rad / 180 deg
+#define RAD_PER_DAY 0.01721421   // 2*pi rad / 365 days
 // Better to configure these in a static way and do separate runs. Much simpler than allowing to be variable.
 #define ZONE_COUNT   2
 #define ZONE_1_INDEX 0    // Index for accessing arrays containing zone config data
@@ -44,7 +47,8 @@ typedef struct zone_parameters {
 // Weather state for timestep
 typedef struct weather_timestep {
     double precip_mm;      // Rain/snow water equivalent in millimeters
-    double mean_temp_degC; // Mean temperature for timestep, degrees Celsius
+    double min_temp_degC;  // Minimum temperature for timestep, degrees Celsius
+    double max_temp_degC;  // Maximum temperature for timestep, degrees Celsius
 } weather_timestep;
 
 // Soil state values that need to persist between timesteps
@@ -88,6 +92,8 @@ void process_infiltration(soil_column_state * soil_state); // zone_params should
 void process_percolation(soil_column_state * soil_state, const weather_timestep * weather);
 
 void process_tile_drainage(soil_column_state * soil_state, const weather_timestep * weather, const tile_geometry * tile_geom);
+
+void process_evapotranspiration(const weather_timestep * weather, int day_of_year, double latitude_deg);
 
 void process_water_state(soil_column_state * soil_state, const weather_timestep * weather_array, const tile_geometry * tile_geom);
 
