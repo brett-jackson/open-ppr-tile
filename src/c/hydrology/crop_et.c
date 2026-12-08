@@ -202,7 +202,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
 
     // Iowa (p. 39)
     static const STATE_CROP_ROW IA_SC[] = {
-    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+    /*  | CROP                      | ACRES 2009 | P_5 | P_15 | P_85 | P_95| H_5 | H_15 | H_85 | H_95| */
         { CROP_MAIZE_FIELD          , 13400000U  , 109 , 115  , 138  , 146 , 264 , 278  , 313  , 325 }, // Corn for grain
         // { CROP_MAIZE_SILAGE      ,   220000U  , 109 , 115  , 138  , 174 , 227 , 237  , 263  , 268 }, // Corn for silage (no separate FAO-56 Table 12 enum)
         { CROP_ALFALFA_HAY_AVG      ,   920000U  ,   0 ,   0  ,   0  ,   0 , 144 , 150  , 258  , 272 }, // Hay, alfalfa
@@ -214,7 +214,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
 
     // Minnesota (p. 41)
     static const STATE_CROP_ROW MN_SC[] = {
-    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+    /*  | CROP                      | ACRES 2009 | P_5 | P_15 | P_85 | P_95| H_5 | H_15 | H_85 | H_95| */
         { CROP_BARLEY               ,    80000U  , 105 , 113  , 145  , 154 , 207 , 213  , 246  , 261 }, // Barley, spring
         { CROP_BEANS_DRY_PULSES     ,   140000U  , 127 , 134  , 158  , 169 , 241 , 248  , 282  , 290 }, // Beans, dry edible
         { CROP_MAIZE_FIELD          ,  7150000U  , 112 , 116  , 139  , 149 , 270 , 281  , 312  , 327 }, // Corn for grain
@@ -232,7 +232,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
 
     // Montana (p. 42)
     static const STATE_CROP_ROW MT_SC[] = {
-    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+    /*  | CROP                      | ACRES 2009 | P_5 | P_15 | P_85 | P_95| H_5 | H_15 | H_85 | H_95| */
         { CROP_BARLEY               ,   720000U  ,  93 , 103  , 131  , 140 , 208 , 215  , 245  , 253 }, // Barley, spring
         { CROP_BEANS_DRY_PULSES     ,    11500U  , 125 , 130  , 154  , 160 , 239 , 246  , 275  , 284 }, // Beans, dry edible
         { CROP_MAIZE_FIELD          ,    26000U  , 116 , 124  , 148  , 155 , 277 , 298  , 337  , 342 }, // Corn for grain
@@ -249,7 +249,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
 
     // Nebraska (p. 42)
     static const STATE_CROP_ROW NE_SC[] = {
-    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+    /*  | CROP                      | ACRES 2009 | P_5 | P_15 | P_85 | P_95| H_5 | H_15 | H_85 | H_95| */
         { CROP_BEANS_DRY_PULSES     ,   115000U  , 141 , 147  , 167  , 172 , 246 , 256  , 282  , 292 }, // Beans, dry edible
         { CROP_MAIZE_FIELD          ,  8850000U  , 109 , 117  , 135  , 141 , 261 , 277  , 314  , 324 }, // Corn for grain
         { CROP_ALFALFA_HAY_AVG      ,   950000U  ,   0 ,   0  ,   0  ,   0 , 139 ,   0  ,   0  , 288 }, // Hay, alfalfa
@@ -264,7 +264,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
 
     // North Dakota (p. 44)
     static const STATE_CROP_ROW ND_SC[] = {
-    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+    /*  | CROP                      | ACRES 2009 | P_5 | P_15 | P_85 | P_95| H_5 | H_15 | H_85 | H_95| */
         { CROP_BARLEY               ,  1130000U  , 109 , 116  , 145  , 154 , 209 , 216  , 246  , 259 }, // Barley, spring
         { CROP_BEANS_DRY_PULSES     ,   580000U  , 134 , 139  , 157  , 164 , 242 , 250  , 284  , 299 }, // Beans, dry edible
         { CROP_MAIZE_FIELD          ,  1740000U  , 116 , 122  , 148  , 155 , 271 , 281  , 323  , 340 }, // Corn for grain
@@ -284,7 +284,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
 
     // South Dakota (p. 46)
     static const STATE_CROP_ROW SD_SC[] = {
-    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+    /*  | CROP                      | ACRES 2009 | P_5 | P_15 | P_85 | P_95| H_5 | H_15 | H_85 | H_95| */
         { CROP_BARLEY               ,    22000U  ,  96 , 104  , 137  , 144 , 201 , 208  , 231  , 239 }, // Barley, spring
         { CROP_MAIZE_FIELD          ,  4680000U  , 116 , 122  , 147  , 161 , 267 , 279  , 320  , 337 }, // Corn for grain
         // { CROP_MAIZE_SILAGE      ,   250000U  , 116 , 122  , 147  , 161 , 236 , 246  , 278  , 287 }, // Corn for silage
