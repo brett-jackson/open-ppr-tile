@@ -49,10 +49,10 @@ double get_water_table_depth_mm(const soil_column_state * soil_state, int * zone
 }
 
 // Calculate daily snow melt in mm
-void process_snow_melt(soil_column_state * soil_state, const weather_update * weather, const double melt_threshold_deg_C, const double melt_factor)
+void process_snow_melt(soil_column_state * soil_state, const environ_update * environ, const double melt_threshold_deg_C, const double melt_factor)
 {
     double max_snow_melt_mm = 0.0;
-    double mean_temp_degC   = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
+    double mean_temp_degC   = (environ->min_temp_degC + environ->max_temp_degC) / 2.0;
     double delta_temp_degC  = mean_temp_degC - melt_threshold_deg_C; // Amount daily temp is above melt threshold on average
 
     // Calculate snow melt above threshold
@@ -72,19 +72,19 @@ void process_snow_melt(soil_column_state * soil_state, const weather_update * we
 }
 
 // Adjusts current snow water equivalent, return liquid water inputs in mm from liquid precip and snowmelt
-void process_precipitation(soil_column_state * soil_state, const weather_update * weather)
+void process_precipitation(soil_column_state * soil_state, const environ_update * environ)
 {
     // Calculate change in SWE. Can explore intraday temperature variations eventually, but this suffices for now.
-    double mean_temp_degC = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
+    double mean_temp_degC = (environ->min_temp_degC + environ->max_temp_degC) / 2.0;
     if(mean_temp_degC <= 0.0) // All precip in freezing mean daily temperatures added as snow water equivalent
     {
-        soil_state->snow_water_eq_mm += weather->precip_mm;
+        soil_state->snow_water_eq_mm += environ->precip_mm;
         soil_state->snow_water_eq_mm += soil_state->surface_water_mm; // Freeze surface water
         soil_state->surface_water_mm = 0.0;
     }
     else // Mean temp greater than 0.0
     {
-        soil_state->surface_water_mm += weather->precip_mm; // Liquid water available for infiltration
+        soil_state->surface_water_mm += environ->precip_mm; // Liquid water available for infiltration
     }
 }
 
@@ -133,12 +133,12 @@ void process_infiltration(soil_column_state * soil_state)
 
 // I would love to use Richards' equation for this, but it isn't justified by the time resolution (even at 1 hour probably)
 // Process water above field capacity
-void process_percolation(soil_column_state * soil_state, const weather_update * weather)
+void process_percolation(soil_column_state * soil_state, const environ_update * environ)
 {
     // Convenient pointer for zone parameters
     const zone_parameters * zp = soil_state->zone_params;
     // Short circuit if frozen, for now
-    double mean_temp_degC = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
+    double mean_temp_degC = (environ->min_temp_degC + environ->max_temp_degC) / 2.0;
     if(mean_temp_degC <= 0.0) return;
     for(uint8_t zone = 0; zone < zp->zone_count; zone++)
     {
@@ -181,13 +181,13 @@ void process_percolation(soil_column_state * soil_state, const weather_update * 
 }
 
 // Use Hooghoudt to find tile effect
-void process_tile_drainage(soil_column_state * soil_state, const weather_update * weather, const tile_geometry * tile_geom)
+void process_tile_drainage(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom)
 {
     // Convenient pointer for zone parameters
     const zone_parameters * zp = soil_state->zone_params;
 
     // Short circuit if frozen, for now
-    double mean_temp_degC = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
+    double mean_temp_degC = (environ->min_temp_degC + environ->max_temp_degC) / 2.0;
     if(mean_temp_degC <= 0.0) return;
 
     // Find water table depth
@@ -213,13 +213,12 @@ void process_tile_drainage(soil_column_state * soil_state, const weather_update 
     soil_state->zone_water_mm[drain_zone] -= fmin(drainable_mm, drain_mm_day);
 }
 
-// 
 // Following FAO-56 and Hargreaves & Samani, 1985
-void process_evapotranspiration(const weather_update * weather, double latitude_deg)
+void process_evapotranspiration(const environ_update * environ, double latitude_deg)
 {
     // Calculate solar radiation
-    double inv_rel_sun_dist = 1.0 + 0.033 * cos(RAD_PER_DAY * weather->day_of_year);  // m
-    double solar_dec        = 0.409 * sin(RAD_PER_DAY * weather->day_of_year - 1.39); // Radians
+    double inv_rel_sun_dist = 1.0 + 0.033 * cos(RAD_PER_DAY * environ->day_of_year);  // m
+    double solar_dec        = 0.409 * sin(RAD_PER_DAY * environ->day_of_year - 1.39); // Radians
     double latitude         = latitude_deg * (RAD_PER_DEG);                           // Radians
     double sunset_hr_ang    = acos(-tan(latitude) * tan(solar_dec));                  // Radians
     double earth_norm_comp  = sunset_hr_ang * sin(latitude)* sin(solar_dec) +         // Probably average daily component of radiation given incidence angle
@@ -227,25 +226,25 @@ void process_evapotranspiration(const weather_update * weather, double latitude_
     double sol_rad_flux     = SOLAR_FLUX * inv_rel_sun_dist * earth_norm_comp;        // MJ/m^2/day
 
     // Get reference ET from Hargreaves & Samani, 1985
-    double mean_temp_degC = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
+    double mean_temp_degC = (environ->min_temp_degC + environ->max_temp_degC) / 2.0;
     double sol_rad_evap   = sol_rad_flux / FLUX_TO_VAP;
-    double ref_ET         = fmax(0, 0.0023 * sol_rad_evap * (mean_temp_degC + 17.8) * sqrt(fmax(0.0, weather->max_temp_degC - weather->min_temp_degC)));
+    double ref_ET         = fmax(0, 0.0023 * sol_rad_evap * (mean_temp_degC + 17.8) * sqrt(fmax(0.0, environ->max_temp_degC - environ->min_temp_degC)));
     double crop_Kc        = 1.0; //
     double crop_ET        = crop_Kc * crop_Kc;
 }
 
 // Process and update soil column state for current timestep
-void process_water_state(soil_column_state * soil_state, const weather_update * weather, const tile_geometry * tile_geom)
+void process_water_state(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom)
 {
     // Update soil column state for this timestep
     // Ordering is NOT commutative
-    process_snow_melt(soil_state, weather, MELT_THRESH, MELT_FACTOR);
-    process_precipitation(soil_state, weather);
+    process_snow_melt(soil_state, environ, MELT_THRESH, MELT_FACTOR);
+    process_precipitation(soil_state, environ);
     process_infiltration(soil_state); // Only occurs with standing water (non-freezing)
-    process_percolation(soil_state, weather);
+    process_percolation(soil_state, environ);
     if(tile_geom->tiled)
     {
-        process_tile_drainage(soil_state, weather, tile_geom);
+        process_tile_drainage(soil_state, environ, tile_geom);
     }
 
     // Remove runoff here, since it is more visible in case we want to do something with it later
@@ -253,7 +252,7 @@ void process_water_state(soil_column_state * soil_state, const weather_update * 
 }
 
 // Create timeline of simulated tile drained and undrained values for a single site
-void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const weather_update * weather_array, wb_outputs * outputs)
+void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const environ_update * weather_array, const * locality loc, wb_outputs * outputs)
 {
     // Tile geometry
     const tile_geometry td_tile_geom = {    // td = Tile Drained
