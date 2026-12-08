@@ -229,8 +229,8 @@ void process_evapotranspiration(const environ_update * environ, const locality_d
     double mean_temp_degC = (environ->min_temp_degC + environ->max_temp_degC) / 2.0;
     double sol_rad_evap   = sol_rad_flux / FLUX_TO_VAP;
     double ref_ET         = fmax(0, 0.0023 * sol_rad_evap * (mean_temp_degC + 17.8) * sqrt(fmax(0.0, environ->max_temp_degC - environ->min_temp_degC)));
-    double crop_Kc        = 1.0; //
-    double crop_ET        = crop_Kc * crop_Kc;
+    double crop_Kc        = kc_interp(locality->state, environ->crop, environ->day_of_year); //
+    double crop_ET        = ref_ET * crop_Kc;
 }
 
 // Process and update soil column state for current timestep
