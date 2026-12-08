@@ -191,15 +191,15 @@ typedef struct STATE_CROP_ROW {
     
     uint32_t acres_2009;
 
-    uint16_t plant_start_doy;
-    uint16_t plant_active_start_doy;
-    uint16_t plant_active_end_doy;
-    uint16_t plant_end_doy;
+    uint16_t planted_5_pct;    // 5  % planted
+    uint16_t planted_15_pct;   // 15 % planted
+    uint16_t planted_85_pct;   // 85 % planted
+    uint16_t planted_95_pct;   // 95 % planted
 
-    uint16_t harvest_start_doy;
-    uint16_t harvest_active_start_doy;
-    uint16_t harvest_active_end_doy;
-    uint16_t harvest_end_doy;
+    uint16_t harvested_5_pct;  // 5  % harvested
+    uint16_t harvested_15_pct; // 15 % harvested
+    uint16_t harvested_85_pct; // 85 % harvested
+    uint16_t harvested_95_pct; // 95 % harvested
 } STATE_CROP_ROW;
 
 /* Functions */
