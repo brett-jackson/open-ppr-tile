@@ -56,6 +56,7 @@ typedef struct weather_update {
     double precip_mm;      // Rain/snow water equivalent in millimeters
     double min_temp_degC;  // Minimum temperature for timestep, degrees Celsius
     double max_temp_degC;  // Maximum temperature for timestep, degrees Celsius
+    int    day_of_year;    // 1->366
 } weather_update;
 
 // Soil state values that need to persist between timesteps
@@ -100,7 +101,7 @@ void process_percolation(soil_column_state * soil_state, const weather_update * 
 
 void process_tile_drainage(soil_column_state * soil_state, const weather_update * weather, const tile_geometry * tile_geom);
 
-void process_evapotranspiration(const weather_update * weather, int day_of_year, double latitude_deg);
+void process_evapotranspiration(const weather_update * weather, double latitude_deg);
 
 void process_water_state(soil_column_state * soil_state, const weather_update * weather_array, const tile_geometry * tile_geom);
 
