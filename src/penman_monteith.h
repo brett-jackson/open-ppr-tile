@@ -24,8 +24,8 @@ typedef struct KC_ROW {
 // well-managed crops in subhumid climates (RHmin ≈≈≈≈ 45%, u2 ≈≈≈≈ 2 m/s) for use with the FAO 
 // Penman-Monteith ETo.
 const KC_ROW KC_CROP_LOOKUP[] = {
-    /*     CROP NAME     */   /* Kc ini | Kc mid | Kc end | Max ht (m) */
-    [CROP_BROCCOLI        ] = {  0.7,     1.05,    0.95,    0.3         },
+  /*|     CROP NAME       |   | Kc ini | Kc mid | Kc end | Hmax m |*/
+    [CROP_BROCCOLI        ] = { 0.7    , 1.05   , 0.95   , 0.3    },
 };
 
 #endif
