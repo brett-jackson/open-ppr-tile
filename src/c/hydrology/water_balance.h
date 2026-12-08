@@ -80,7 +80,7 @@ void process_percolation(soil_column_state * soil_state, const environ_update * 
 
 void process_tile_drainage(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom);
 
-void process_evapotranspiration(const environ_update * environ, const locality_data * locality);
+void process_evapotranspiration(soil_column_state * soil_state, const environ_update * environ, const locality_data * locality);
 
 void process_water_state(soil_column_state * soil_state, const environ_update * environ_array, const tile_geometry * tile_geom, const locality_data * locality);
 
