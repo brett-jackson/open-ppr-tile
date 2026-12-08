@@ -82,6 +82,8 @@ void process_tile_drainage(soil_column_state * soil_state, const environ_update 
 
 void process_evapotranspiration(soil_column_state * soil_state, const environ_update * environ, const locality_data * locality);
 
+void process_capillary_action(soil_column_state * soil_state, const environ_update * environ);
+
 void process_water_state(soil_column_state * soil_state, const environ_update * environ_array, const tile_geometry * tile_geom, const locality_data * locality);
 
 void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const environ_update * environ_array, const locality_data * locality, wb_outputs * outputs);
