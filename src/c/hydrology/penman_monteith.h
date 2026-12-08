@@ -171,6 +171,6 @@ typedef struct KC_ROW {
 } KC_ROW;
 
 /* Functions */
-KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
+KC_ROW * kc_row_lookup(CROP_OPTIONS crop);
 
 #endif
