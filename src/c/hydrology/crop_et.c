@@ -181,11 +181,9 @@ const KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
 const STATE_CROP_ROW * state_crop_row_lookup(PPR_STATES state, CROP_OPTIONS crop)
 {
     int table_size = 0;
-    STATE_CROP_ROW ** state_lookup = state_crop_table_lookup(state, &table_size);
-    STATE_CROP_ROW *  state_table = NULL;
-    if(state_lookup != NULL)
+    const STATE_CROP_ROW * state_table = state_crop_table_lookup(state, &table_size);
+    if(state_table != NULL)
     {
-        state_table = *state_lookup;
         for(int i = 0; i < table_size; i++)
         {
             if(state_table[i].crop == crop)
@@ -197,49 +195,142 @@ const STATE_CROP_ROW * state_crop_row_lookup(PPR_STATES state, CROP_OPTIONS crop
     return NULL;
 }
 
-const STATE_CROP_ROW ** state_crop_table_lookup(PPR_STATES state, int * table_size)
+const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_size)
 {
-    
-    static const STATE_CROP_ROW * IA_SC[IA_CROP_COUNT] = {
-        // STATE_CROP_ROW fields
+    // USDA NASS Agricultural Handbook No. 628 (October 2010)
+    // DOY_NA indicates (NA) in NASS table.
+
+    // Iowa (p. 39)
+    static const STATE_CROP_ROW IA_SC[] = {
+    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+        { CROP_MAIZE_FIELD          , 13400000U  , 109 , 115  , 138  , 146 , 264 , 278  , 313  , 325 }, // Corn for grain
+        // { CROP_MAIZE_SILAGE      ,   220000U  , 109 , 115  , 138  , 174 , 227 , 237  , 263  , 268 }, // Corn for silage (no separate FAO-56 Table 12 enum)
+        { CROP_ALFALFA_HAY_AVG      ,   920000U  ,   0 ,   0  ,   0  ,   0 , 144 , 150  , 258  , 272 }, // Hay, alfalfa
+        // { CROP_HAY_OTHER         ,   300000U  ,   0 ,   0  ,   0  ,   0 , 156 , 165  , 229  , 246 }, // Hay, other (no separate FAO-56 Table 12 enum)
+        { CROP_OATS                 ,    95000U  ,  84 ,  92  , 122  , 133 , 190 , 198  , 217  , 223 }, // Oats, spring
+        { CROP_SOYBEANS             ,  9530000U  , 122 , 128  , 153  , 167 , 264 , 271  , 293  , 304 }, // Soybeans
+        { CROP_WINTER_WHEAT_FROZEN  ,    22000U  , 249 , 269  , 288  , 303 , 175 , 187  , 203  , 219 }, // Wheat, winter
     };
-    static const STATE_CROP_ROW * MN_SC[MN_CROP_COUNT] = {
-        // STATE_CROP_ROW fields
+
+    // Minnesota (p. 41)
+    static const STATE_CROP_ROW MN_SC[] = {
+    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+        { CROP_BARLEY               ,    80000U  , 105 , 113  , 145  , 154 , 207 , 213  , 246  , 261 }, // Barley, spring
+        { CROP_BEANS_DRY_PULSES     ,   140000U  , 127 , 134  , 158  , 169 , 241 , 248  , 282  , 290 }, // Beans, dry edible
+        { CROP_MAIZE_FIELD          ,  7150000U  , 112 , 116  , 139  , 149 , 270 , 281  , 312  , 327 }, // Corn for grain
+        // { CROP_MAIZE_SILAGE      ,   380000U  , 112 , 116  , 139  , 149 , 239 , 247  , 278  , 287 }, // Corn for silage
+        { CROP_ALFALFA_HAY_AVG      ,  1300000U  ,   0 ,   0  ,   0  ,   0 , 145 ,   0  ,   0  , 267 }, // Hay, alfalfa
+        // { CROP_HAY_OTHER         ,   750000U  ,   0 ,   0  ,   0  ,   0 , 156 ,   0  ,   0  , 242 }, // Hay, other
+        { CROP_OATS                 ,   170000U  , 101 , 109  , 135  , 146 , 202 , 207  , 236  , 247 }, // Oats, spring
+        { CROP_POTATO               ,    45000U  , 110 , 115  , 150  , 161 , 227 , 241  , 285  , 293 }, // Potatoes, fall
+        { CROP_SOYBEANS             ,  7120000U  , 122 , 128  , 153  , 164 , 263 , 270  , 293  , 304 }, // Soybeans
+        { CROP_SUGAR_BEET           ,   449000U  , 108 , 114  , 138  , 146 , 259 , 273  , 292  , 300 }, // Sugarbeets
+        { CROP_SUNFLOWER            ,    64000U  , 127 , 136  , 158  , 166 , 269 , 277  , 312  , 329 }, // Sunflower, all
+        { CROP_SPRING_WHEAT         ,  1550000U  , 104 , 113  , 143  , 152 , 211 , 217  , 252  , 265 }, // Wheat, spring
+        { CROP_WINTER_WHEAT_FROZEN  ,    45000U  , 237 , 244  , 263  , 268 , 201 , 213  , 237  , 253 }, // Wheat, winter
     };
-    static const STATE_CROP_ROW * NE_SC[NE_CROP_COUNT] = {
-        // STATE_CROP_ROW fields
+
+    // Montana (p. 42)
+    static const STATE_CROP_ROW MT_SC[] = {
+    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+        { CROP_BARLEY               ,   720000U  ,  93 , 103  , 131  , 140 , 208 , 215  , 245  , 253 }, // Barley, spring
+        { CROP_BEANS_DRY_PULSES     ,    11500U  , 125 , 130  , 154  , 160 , 239 , 246  , 275  , 284 }, // Beans, dry edible
+        { CROP_MAIZE_FIELD          ,    26000U  , 116 , 124  , 148  , 155 , 277 , 298  , 337  , 342 }, // Corn for grain
+        // { CROP_MAIZE_SILAGE      ,    45000U  , 116 , 124  , 148  , 155 , 238 , 249  , 274  , 283 }, // Corn for silage
+        { CROP_ALFALFA_HAY_AVG      ,  1700000U  ,   0 ,   0  ,   0  ,   0 , 169 ,   0  ,   0  , 266 }, // Hay, alfalfa
+        // { CROP_HAY_OTHER         ,   800000U  ,   0 ,   0  ,   0  ,   0 , 171 ,   0  ,   0  , 280 }, // Hay, other
+        { CROP_OATS                 ,    32000U  , 108 , 116  , 148  , 156 , 220 , 227  , 252  , 265 }, // Oats, spring
+        { CROP_POTATO               ,     9700U  , 127 , 137  , 158  , 164 , 262 , 265  , 296  , 304 }, // Potatoes, fall
+        { CROP_SUGAR_BEET           ,    33600U  , 104 , 110  , 132  , 138 , 271 , 282  , 300  , 308 }, // Sugarbeets
+        // { CROP_DURUM_WHEAT       ,   535000U  , 115 , 121  , 152  , 166 , 223 , 231  , 265  , 277 }, // Wheat, Durum (no separate FAO-56 Table 12 enum)
+        { CROP_SPRING_WHEAT         ,  2350000U  ,  96 , 104  , 132  , 138 , 211 , 219  , 249  , 256 }, // Wheat, spring
+        { CROP_WINTER_WHEAT_FROZEN  ,  2420000U  , 249 , 255  , 280  , 289 , 203 , 207  , 224  , 229 }, // Wheat, winter
     };
-    static const STATE_CROP_ROW * ND_SC[ND_CROP_COUNT] = {
-        // STATE_CROP_ROW fields
+
+    // Nebraska (p. 42)
+    static const STATE_CROP_ROW NE_SC[] = {
+    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+        { CROP_BEANS_DRY_PULSES     ,   115000U  , 141 , 147  , 167  , 172 , 246 , 256  , 282  , 292 }, // Beans, dry edible
+        { CROP_MAIZE_FIELD          ,  8850000U  , 109 , 117  , 135  , 141 , 261 , 277  , 314  , 324 }, // Corn for grain
+        { CROP_ALFALFA_HAY_AVG      ,   950000U  ,   0 ,   0  ,   0  ,   0 , 139 ,   0  ,   0  , 288 }, // Hay, alfalfa
+        // { CROP_HAY_OTHER         ,  1750000U  ,   0 ,   0  ,   0  ,   0 , 156 ,   0  ,   0  , 263 }, // Hay, other
+        { CROP_OATS                 ,    30000U  ,  85 ,  91  , 114  , 123 , 185 , 191  , 211  , 219 }, // Oats, spring
+        { CROP_SORGHUM_GRAIN        ,   140000U  , 129 , 136  , 160  , 167 , 269 , 281  , 312  , 321 }, // Sorghum for grain
+        { CROP_SOYBEANS             ,  4760000U  , 125 , 131  , 151  , 159 , 266 , 272  , 297  , 306 }, // Soybeans
+        { CROP_SUGAR_BEET           ,    52600U  ,  91 , 100  , 120  , 125 , 278 , 283  , 303  , 309 }, // Sugarbeets
+        { CROP_SUNFLOWER            ,    47000U  , 152 , 156  , 181  , 186 , 274 , 278  , 298  , 309 }, // Sunflower, all
+        { CROP_WINTER_WHEAT_FROZEN  ,  1600000U  , 246 , 252  , 275  , 285 , 179 , 184  , 202  , 208 }, // Wheat, winter
     };
-    static const STATE_CROP_ROW * SD_SC[SD_CROP_COUNT] = {
-        // STATE_CROP_ROW fields
+
+    // North Dakota (p. 44)
+    static const STATE_CROP_ROW ND_SC[] = {
+    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+        { CROP_BARLEY               ,  1130000U  , 109 , 116  , 145  , 154 , 209 , 216  , 246  , 259 }, // Barley, spring
+        { CROP_BEANS_DRY_PULSES     ,   580000U  , 134 , 139  , 157  , 164 , 242 , 250  , 284  , 299 }, // Beans, dry edible
+        { CROP_MAIZE_FIELD          ,  1740000U  , 116 , 122  , 148  , 155 , 271 , 281  , 323  , 340 }, // Corn for grain
+        // { CROP_MAIZE_SILAGE      ,   170000U  , 116 , 122  , 148  , 155 , 239 , 249  , 278  , 287 }, // Corn for silage
+        { CROP_FLAX                 ,   293000U  , 120 , 127  , 154  , 163 , 229 , 238  , 276  , 288 }, // Flaxseed
+        { CROP_ALFALFA_HAY_AVG      ,  1780000U  ,   0 ,   0  ,   0  ,   0 , 161 ,   0  ,   0  , 249 }, // Hay, alfalfa
+        // { CROP_HAY_OTHER         ,  1180000U  ,   0 ,   0  ,   0  ,   0 , 170 ,   0  ,   0  , 245 }, // Hay, other
+        { CROP_OATS                 ,   165000U  , 109 , 116  , 145  , 154 , 209 , 217  , 248  , 261 }, // Oats, spring
+        { CROP_POTATO               ,    75000U  , 118 , 125  , 150  , 157 , 245 , 253  , 280  , 289 }, // Potatoes, fall
+        { CROP_SOYBEANS             ,  3870000U  , 127 , 134  , 154  , 162 , 260 , 267  , 294  , 309 }, // Soybeans
+        { CROP_SUGAR_BEET           ,   218000U  , 109 , 114  , 138  , 146 , 260 , 273  , 290  , 298 }, // Sugarbeets
+        { CROP_SUNFLOWER            ,   868000U  , 134 , 139  , 159  , 166 , 274 , 282  , 314  , 327 }, // Sunflower, all
+        // { CROP_DURUM_WHEAT       ,  1570000U  , 113 , 122  , 151  , 159 , 219 , 227  , 266  , 278 }, // Wheat, Durum
+        { CROP_SPRING_WHEAT         ,  6300000U  , 106 , 114  , 145  , 154 , 213 , 220  , 256  , 268 }, // Wheat, spring
+        { CROP_WINTER_WHEAT_FROZEN  ,   545000U  , 249 , 253  , 268  , 275 , 196 , 201  , 210  , 222 }, // Wheat, winter
+    };
+
+    // South Dakota (p. 46)
+    static const STATE_CROP_ROW SD_SC[] = {
+    /*  | CROP                      | ACRES 2009 | P_B | P_AS | P_AE | P_E | H_B | H_AS | H_AE | H_E | */
+        { CROP_BARLEY               ,    22000U  ,  96 , 104  , 137  , 144 , 201 , 208  , 231  , 239 }, // Barley, spring
+        { CROP_MAIZE_FIELD          ,  4680000U  , 116 , 122  , 147  , 161 , 267 , 279  , 320  , 337 }, // Corn for grain
+        // { CROP_MAIZE_SILAGE      ,   250000U  , 116 , 122  , 147  , 161 , 236 , 246  , 278  , 287 }, // Corn for silage
+        { CROP_ALFALFA_HAY_AVG      ,  2500000U  ,   0 ,   0  ,   0  ,   0 , 149 , 156  , 255  , 263 }, // Hay, alfalfa
+        // { CROP_HAY_OTHER         ,  1300000U  ,   0 ,   0  ,   0  ,   0 , 162 , 171  , 226  , 236 }, // Hay, other
+        { CROP_OATS                 ,    90000U  ,  93 , 100  , 135  , 143 , 195 , 202  , 227  , 235 }, // Oats, spring
+        { CROP_SORGHUM_GRAIN        ,   120000U  , 131 , 140  , 171  , 181 , 264 , 274  , 310  , 321 }, // Sorghum for grain
+        // { CROP_SORGHUM_SILAGE    ,    15000U  , 131 , 140  , 171  , 181 , 232 , 245  , 284  , 294 }, // Sorghum for silage
+        { CROP_SOYBEANS             ,  4190000U  , 128 , 135  , 162  , 172 , 265 , 271  , 297  , 307 }, // Soybeans
+        { CROP_SUNFLOWER            ,   558000U  , 136 , 144  , 172  , 180 , 268 , 276  , 314  , 325 }, // Sunflower, all
+        // { CROP_DURUM_WHEAT       ,     9000U  ,  90 ,  98  , 132  , 141 , 201 , 208  , 232  , 241 }, // Wheat, Durum
+        { CROP_SPRING_WHEAT         ,  1470000U  ,  90 ,  98  , 132  , 141 , 201 , 208  , 232  , 241 }, // Wheat, spring
+        { CROP_WINTER_WHEAT_FROZEN  ,  1530000U  , 244 , 252  , 278  , 289 , 189 , 195  , 217  , 225 }, // Wheat, winter
     };
 
     static const int CROP_COUNT_LOOKUP[PPR_STATE_COUNT] = {
-        IA_CROP_COUNT,
-        MN_CROP_COUNT,
-        NE_CROP_COUNT,
-        ND_CROP_COUNT,
-        SD_CROP_COUNT
+        [IOWA]         = (int)(sizeof(IA_SC) / sizeof(IA_SC[0])),
+        [MINNESOTA]    = (int)(sizeof(MN_SC) / sizeof(MN_SC[0])),
+        [MONTANA]      = (int)(sizeof(MT_SC) / sizeof(MT_SC[0])),
+        [NEBRASKA]     = (int)(sizeof(NE_SC) / sizeof(NE_SC[0])),
+        [NORTH_DAKOTA] = (int)(sizeof(ND_SC) / sizeof(ND_SC[0])),
+        [SOUTH_DAKOTA] = (int)(sizeof(SD_SC) / sizeof(SD_SC[0])),
     };
 
-    static const STATE_CROP_ROW * STATE_LOOKUP[PPR_STATE_COUNT] = {
-        [IOWA]         = &IA_SC[0],
-        [MINNESOTA]    = &MN_SC[0],
-        [NEBRASKA]     = &NE_SC[0],
-        [NORTH_DAKOTA] = &ND_SC[0],
-        [SOUTH_DAKOTA] = &SD_SC[0]
+    static const STATE_CROP_ROW * const STATE_LOOKUP[PPR_STATE_COUNT] = {
+        [IOWA]         = IA_SC,
+        [MINNESOTA]    = MN_SC,
+        [MONTANA]      = MT_SC,
+        [NEBRASKA]     = NE_SC,
+        [NORTH_DAKOTA] = ND_SC,
+        [SOUTH_DAKOTA] = SD_SC,
     };
-
-
 
     // Get state entry
-    const STATE_CROP_ROW ** lookup = NULL;
+    const STATE_CROP_ROW * lookup = NULL;
     if((state >= 0) && (state < PPR_STATE_COUNT))
     {
-        lookup = &STATE_LOOKUP[state];
-        *table_size = CROP_COUNT_LOOKUP[state];
+        lookup = STATE_LOOKUP[state];
+        if(table_size != NULL)
+        {
+            *table_size = CROP_COUNT_LOOKUP[state];
+        }
+    }
+    else if(table_size != NULL)
+    {
+        *table_size = 0;
     }
 
     return lookup;
