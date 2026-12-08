@@ -264,13 +264,64 @@ void process_evapotranspiration(soil_column_state * soil_state, const environ_up
     double wp_hf2 = zp->v_wilt_point[1] * sub_h;
     double taw    = fmax(FLOAT_EPS, f_cap2 - wp_hf2); // Total available water
     double raw    = 0.55 * taw; // 0.55 is very common p val
-    double trn_d  = fmax(0.0, wp_hf2 - soil_state->zone_water_mm[1]); // Depletion from transpiration of root zone mm
+    double trn_d  = fmax(0.0, f_cap2 - soil_state->zone_water_mm[1]); // Depletion from transpiration of root zone mm
     double coef2  = (trn_d <= raw) ? 1.0 : fmax(0.0, (taw - trn_d) / fmax(FLOAT_EPS, taw - raw));
     double t_adj  = fmin(fmax(0.0, soil_state->zone_water_mm[1] - wp_hf2), trn_max * coef2); // Adjusted transpiration from max, capped by water availability
 
     // FINALLY remove ET for the day
     soil_state->zone_water_mm[0] -= e_adj;
     soil_state->zone_water_mm[1] -= t_adj;
+}
+
+// Process unsaturated capillary moving into surface zone
+void process_capillary_action(soil_column_state * soil_state, const environ_update * environ)
+{
+    // No frozen capillary flow
+    double mean_temp_degC = (environ->min_temp_degC + environ->max_temp_degC) / 2.0;
+    if (mean_temp_degC <= 0.0) return;
+
+    // Geometry of first two zones
+    const zone_parameters * zp = soil_state->zone_params;
+    double surf_d = zp->lower_depth_mm[0] - zp->upper_depth_mm[0];
+    double sub_d  = zp->lower_depth_mm[1] - zp->upper_depth_mm[1];
+    double avg_d = 0.5 * (surf_d + sub_d); // Distance between center of each zone
+
+    // Volumetric water
+    double v_1 = soil_state->zone_water_mm[0] / surf_d;
+    double v_2 = soil_state->zone_water_mm[1] / sub_d;
+
+    // Campbell (1974) matric potential from water volume, solve for b 
+    // psi = psi_e * (v / v_sat) ^ -b
+    double psi    = 1500.0; // Wilting point matric potential
+    double psi_e  = 33.0;   // Field capacity matric potential
+    double b_surf = log(psi/psi_e) / log(fmax(1.01, zp->v_field_cap[0] / fmax(FLOAT_EPS, zp->v_wilt_point[0])));
+    double b_sub  = log(psi/psi_e) / log(fmax(1.01, zp->v_field_cap[1] / fmax(FLOAT_EPS, zp->v_wilt_point[1])));
+
+    // Can now use pressure from mm H2O
+    double psi_e_fc =  3365.0; // mm H20
+    double psi_surf = -psi_e_fc * pow(fmax(v_1, 0.5 * zp->v_wilt_point[0]) / zp->v_field_cap[0], -b_surf);
+    double psi_sub  = -psi_e_fc * pow(fmax(v_2, 0.5 * zp->v_wilt_point[1]) / zp->v_field_cap[1], -b_sub);
+    double gradient = (psi_sub - psi_surf) / avg_d - 1.0; // gradient from Darcy
+    if (gradient <= 0.0) return;
+
+    // Campbell unsaturated hydraulic conductivity K = Ksat * (v / v_sat)^(2b + 3)
+    double k1_sat = fmax(0.0, zp->k_saturated[0] * (S_PER_DAY / UM_PER_MM));
+    double k2_sat = fmax(0.0, zp->k_saturated[1] * (S_PER_DAY / UM_PER_MM));
+    double k_uns1 = k1_sat * pow(fmin(v_1, zp->v_saturated[0]) / zp->v_saturated[0], 2.0 * b_surf + 3.0);
+    double k_uns2 = k2_sat * pow(fmin(v_2, zp->v_saturated[1]) / zp->v_saturated[1], 2.0 * b_sub + 3.0);
+
+    // Get equivalent conductivity
+    double k_eq = avg_d / ((0.5 * surf_d) / fmax(1e-12, k_uns1) + (0.5 * sub_d) / fmax(1e-12, k_uns2));
+    double q_up = k_eq * gradient;
+
+    // Hydrostatic equilibrium
+    double v_1_eq  = fmin(zp->v_saturated[0], zp->v_field_cap[0] * pow((-psi_sub + avg_d) / psi_e_fc, -1.0 / b_surf));
+    double cap_mm = fmin(q_up, fmin(fmax(0.0, (v_1_eq - v_1) * surf_d),
+                                    fmax(0.0, soil_state->zone_water_mm[1] - zp->v_wilt_point[1] * sub_d)));
+
+    soil_state->zone_water_mm[1] -= cap_mm;
+    soil_state->zone_water_mm[0] += cap_mm;
+
 }
 
 // Process and update soil column state for current timestep
@@ -287,8 +338,9 @@ void process_water_state(soil_column_state * soil_state, const environ_update * 
         process_tile_drainage(soil_state, environ, tile_geom);
     }
     process_evapotranspiration(soil_state, environ, locality);
-    
-    // Remove runoff here, since it is more visible in case we want to do something with it later
+    process_capillary_action(soil_state, environ);
+
+    // Remove runoff here, since it is more visible in case I want to do something with it later
     soil_state->surface_water_mm = 0.0;
 }
 
