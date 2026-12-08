@@ -4,27 +4,39 @@
 #include <math.h>
 #include <stdbool.h> 
 
+// Find the saturated fraction of a given zone
+double get_saturated_fraction(const soil_column_state * soil_state, int zone)
+{
+    const zone_parameters * zp = soil_state->zone_params;
+    // Calculate zone characteristics
+    int zone_h_mm = zp->lower_depth_mm[zone] - zp->upper_depth_mm[zone];
+    double fc_mm  = zp->v_field_cap[zone] * zone_h_mm;
+    double sat_mm = zp->v_saturated[zone] * zone_h_mm;
+
+    // Find the level of the water table implied by the proportion of saturation above the field capacity 
+    double max_above_fc_mm = fmax(FLOAT_EPS, sat_mm - fc_mm); // Denominator for fraction, made safe against DBZ
+    double now_above_fc_mm = fmax(0.0, soil_state->zone_water_mm[zone] - fc_mm); // Saturation water mm
+    double saturated_fract  = fmin(fmax(0.0,now_above_fc_mm/max_above_fc_mm),1.0);
+    if(saturated_fract >= (1.0 - FLOAT_EPS)) saturated_fract = 1.0;
+    return saturated_fract;
+}
+
 // Find water table depth
-double get_water_table_depth_mm(const soil_column_state * soil_state)
+double get_water_table_depth_mm(const soil_column_state * soil_state, int * zone)
 {
     const zone_parameters * zp = soil_state->zone_params;
     double wt_depth_mm = (double)zp->lower_depth_mm[zp->zone_count - 1]; // Initialize with lowest possible table depth
     for(int zone = zp->zone_count - 1; zone >= 0; zone --)
     {
-        // Arriving at this zone implies the one below it is saturated.
-        int zone_h_mm = zp->lower_depth_mm[zone] - zp->upper_depth_mm[zone];
-        double fc_mm  = zp->v_field_cap[zone] * zone_h_mm;
-        double sat_mm = zp->v_saturated[zone] * zone_h_mm;
+        // Find saturated fraction of this zone.
+        double saturated_fract = get_saturated_fraction(soil_state, zone);
 
-        // Find the level of the water table implied by the proportion of saturation above the field capacity 
-        double max_above_fc_mm = fmax(FLOAT_EPS, sat_mm - fc_mm); // Denominator for fraction, made safe against DBZ
-        double now_above_fc_mm = fmax(0.0, soil_state->zone_water_mm[zone] - fc_mm); // Saturation water mm
-        double water_tbl_fract = fmin(fmax(0.0,now_above_fc_mm/max_above_fc_mm),1.0);
-        if(water_tbl_fract >= (1.0 - FLOAT_EPS)) water_tbl_fract = 1.0; // Don't allow drift between layers
-        wt_depth_mm -= water_tbl_fract * zone_h_mm; // Shift water table to new maximum depth
+        // Shift water table to new maximum depth from surface
+        int zone_h_mm = zp->lower_depth_mm[zone] - zp->upper_depth_mm[zone];
+        wt_depth_mm -= saturated_fract * zone_h_mm;
 
         // Short circuit if water table is found
-        if(water_tbl_fract < (1.0 - FLOAT_EPS)) // If the water table line is not at or above the top of this zone, claim success
+        if(saturated_fract < (1.0 - FLOAT_EPS)) // If the water table line is not at or above the top of this zone, claim success
         {
             break;
         }
@@ -166,19 +178,31 @@ void process_tile_drainage(soil_column_state * soil_state, const weather_timeste
 {
     // Convenient pointer for zone parameters
     const zone_parameters * zp = soil_state->zone_params;
+
     // Short circuit if frozen, for now
     if(weather->mean_temp_degC <= 0.0) return;
-    // Find water table depth in last zone
-    uint8_t drain_zone_idx = zp->zone_count - 1;
-    int zone_height_mm  = zp->lower_depth_mm[drain_zone_idx] - zp->upper_depth_mm[drain_zone_idx];
-    double field_cap_mm = zp->v_field_cap[drain_zone_idx] * zone_height_mm;
-    double water_tbl_mm = fmax(0.0, soil_state->zone_water_mm[drain_zone_idx] - field_cap_mm); 
-    double tbl_depth_mm = (zone_height_mm - water_tbl_mm) + zp->upper_depth_mm[drain_zone_idx];
-    double hydr_head_mm = tile_geom->d_cl - tbl_depth_mm;
 
-    // Get equivalent depth from Moody, 1966: Nonlinear differential equation of drain spacing
-    // double flow_rate    = 8 * depth_eq * zp->k_saturated[drain_zone_idx] + 4 * 
-    // Q = 8 Kb d (Dd - Dw) + 4 Ka (Dd - Dw)2 / L
+    // Find water table depth
+    int drain_zone = zp->zone_count-1;
+    int tbl_zone   = drain_zone;
+    double tbl_depth_mm = get_water_table_depth_mm(soil_state, &tbl_zone);
+    double hydr_head_mm = tile_geom->d_cl - tbl_depth_mm;
+    double k_mm_day = zp->k_saturated[drain_zone] * (S_PER_DAY/UM_PER_MM);
+
+    // Find drainable fraction of drainage zone
+    double drainable_fraction = min(max(0.0,(1.0 - get_saturated_fraction(soil_state,drain_zone))),1.0);
+
+    // Compute Hooghoudt drainage rate
+    double drain_mm_day = fmin(12.7, // 0.5 inch/day, from Minnesota Drainage Guide, Table 4-2. Also see text in Solution later on same page for pothole context
+                          fmax(
+                            ((8 * k_mm_day * tile_geom->d_eq * hydr_head_mm) + (4 * k_mm_day * pow(hydr_head_mm, 2.0)) 
+                            / 
+                            pow(tile_geom->l_space, 2.0)),
+                            0.0
+                           ));
+    
+    // Drain water
+    soil_state->zone_water_mm[drain_zone] -= fmin(soil_state->zone_water_mm[drain_zone],drain_mm_day);
 }
 
 // Process and update soil column state for current timestep
@@ -249,8 +273,9 @@ void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, 
         /*
         ** Calculate water table depth for paired states
         */
-        double wt_depth_mm_td = get_water_table_depth_mm(&td_soil_state);
-        double wt_depth_mm_ud = get_water_table_depth_mm(&ud_soil_state);
+        int _tbl_zone;
+        double wt_depth_mm_td = get_water_table_depth_mm(&td_soil_state, &_tbl_zone);
+        double wt_depth_mm_ud = get_water_table_depth_mm(&ud_soil_state, &_tbl_zone);
 
         // Record tiled/undrained water table spread
         outputs[day].table_d_delt_m = fmax(0.0, (wt_depth_mm_td - wt_depth_mm_ud)/1000.0); // Converts to meters. Tiled table depth should always be greater.
