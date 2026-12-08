@@ -223,7 +223,7 @@ void process_evapotranspiration(const environ_update * environ, const locality_d
     double latitude         = locality->lat_deg * (RAD_PER_DEG);                      // Radians
     double sunset_hr_ang    = acos(-tan(latitude) * tan(solar_dec));                  // Radians
     double earth_norm_comp  = sunset_hr_ang * sin(latitude)* sin(solar_dec) +         // Probably average daily component of radiation given incidence angle
-                              cos(sunset_hr_ang) * cos(latitude) * sin(sunset_hr_ang);//          
+                              cos(solar_dec) * cos(latitude) * sin(sunset_hr_ang);    //          
     double sol_rad_flux     = SOLAR_FLUX * inv_rel_sun_dist * earth_norm_comp;        // MJ/m^2/day
 
     // Get reference ET from Hargreaves & Samani, 1985
