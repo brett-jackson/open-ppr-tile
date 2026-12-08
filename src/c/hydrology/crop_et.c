@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <math.h>
+#include "constants.h"
 
 const KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
 {
@@ -343,6 +344,7 @@ double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
 {
     double kc_est = 0.0;
     if(doy > 365) doy = 365;
+    if(doy < 1) doy = 1;
     // Look up crop planting/harvesting times for a state and crop
     const STATE_CROP_ROW * sc_row = state_crop_row_lookup(state, crop);
     if(!sc_row)
@@ -378,6 +380,13 @@ double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
     if(!kc_row)
     {
         fprintf(stderr, "No KC_ROW entry for crop %d\n",crop);
+        return KC_DEFAULT;
+    }
+
+    // Protect against bad values
+    if((kc_row->fL_late <= FLOAT_EPS) ||
+        kc_row->fL_ini + kc_row->fL_dev + kc_row->fL_mid + kc_row->fL_late <= FLOAT_EPS) 
+    {
         return KC_DEFAULT;
     }
 
