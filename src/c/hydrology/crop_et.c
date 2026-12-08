@@ -177,3 +177,70 @@ const KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
 
     return lookup;
 }
+
+const STATE_CROP_ROW * state_crop_row_lookup(PPR_STATES state, CROP_OPTIONS crop)
+{
+    int table_size = 0;
+    STATE_CROP_ROW ** state_lookup = state_crop_table_lookup(state, &table_size);
+    STATE_CROP_ROW *  state_table = NULL;
+    if(state_lookup != NULL)
+    {
+        state_table = *state_lookup;
+        for(int i = 0; i < table_size; i++)
+        {
+            if(state_table[i].crop == crop)
+            {
+                return &state_table[i];
+            }
+        }
+    }
+    return NULL;
+}
+
+const STATE_CROP_ROW ** state_crop_table_lookup(PPR_STATES state, int * table_size)
+{
+    
+    static const STATE_CROP_ROW * IA_SC[IA_CROP_COUNT] = {
+        // STATE_CROP_ROW fields
+    };
+    static const STATE_CROP_ROW * MN_SC[MN_CROP_COUNT] = {
+        // STATE_CROP_ROW fields
+    };
+    static const STATE_CROP_ROW * NE_SC[NE_CROP_COUNT] = {
+        // STATE_CROP_ROW fields
+    };
+    static const STATE_CROP_ROW * ND_SC[ND_CROP_COUNT] = {
+        // STATE_CROP_ROW fields
+    };
+    static const STATE_CROP_ROW * SD_SC[SD_CROP_COUNT] = {
+        // STATE_CROP_ROW fields
+    };
+
+    static const int CROP_COUNT_LOOKUP[PPR_STATE_COUNT] = {
+        IA_CROP_COUNT,
+        MN_CROP_COUNT,
+        NE_CROP_COUNT,
+        ND_CROP_COUNT,
+        SD_CROP_COUNT
+    };
+
+    static const STATE_CROP_ROW * STATE_LOOKUP[PPR_STATE_COUNT] = {
+        [IOWA]         = &IA_SC[0],
+        [MINNESOTA]    = &MN_SC[0],
+        [NEBRASKA]     = &NE_SC[0],
+        [NORTH_DAKOTA] = &ND_SC[0],
+        [SOUTH_DAKOTA] = &SD_SC[0]
+    };
+
+
+
+    // Get state entry
+    const STATE_CROP_ROW ** lookup = NULL;
+    if((state >= 0) && (state < PPR_STATE_COUNT))
+    {
+        lookup = &STATE_LOOKUP[state];
+        *table_size = CROP_COUNT_LOOKUP[state];
+    }
+
+    return lookup;
+}

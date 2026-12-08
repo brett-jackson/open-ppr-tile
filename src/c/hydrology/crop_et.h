@@ -1,6 +1,8 @@
 #ifndef CROP_ET_H
 #define CROP_ET_H
 
+#include <stdint.h>
+
 // FAO-56 Table 12 Crops
 typedef enum CROP_OPTIONS {
     // a. Small Vegetables
@@ -163,6 +165,23 @@ typedef enum CROP_OPTIONS {
     CROP_COUNT
 } CROP_OPTIONS;
 
+typedef enum PPR_STATES
+{
+    IOWA,
+    MINNESOTA,
+    NEBRASKA,
+    NORTH_DAKOTA,
+    SOUTH_DAKOTA,
+
+    PPR_STATE_COUNT
+} PPR_STATES;
+
+#define IA_CROP_COUNT 50
+#define MN_CROP_COUNT 50
+#define NE_CROP_COUNT 50
+#define ND_CROP_COUNT 50
+#define SD_CROP_COUNT 50
+
 typedef struct KC_ROW {
     double kc_ini;
     double kc_mid;
@@ -170,7 +189,25 @@ typedef struct KC_ROW {
     double max_height;
 } KC_ROW;
 
+typedef struct STATE_CROP_ROW {
+    CROP_OPTIONS crop;
+    
+    uint32_t acres_2009;
+
+    uint16_t plant_start_doy;
+    uint16_t plant_active_start_doy;
+    uint16_t plant_active_end_doy;
+    uint16_t plant_end_doy;
+
+    uint16_t harvest_start_doy;
+    uint16_t harvest_active_start_doy;
+    uint16_t harvest_active_end_doy;
+    uint16_t harvest_end_doy;
+} STATE_CROP_ROW;
+
 /* Functions */
 const KC_ROW * kc_row_lookup(CROP_OPTIONS crop);
+const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state);
+const STATE_CROP_ROW * state_crop_row_lookup(PPR_STATES state, CROP_OPTIONS crop);
 
 #endif
