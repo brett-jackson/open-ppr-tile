@@ -77,7 +77,7 @@ typedef struct wb_outputs {
 
 double get_saturated_fraction(const soil_column_state * soil_state, int zone);
 
-double get_water_table_depth_mm(const soil_column_state * soil_state, int * zone);
+double get_water_table_depth_mm(const soil_column_state * soil_state, int * zone_ptr);
 
 void process_snow_melt(soil_column_state * soil_state, const weather_timestep * weather, const double melt_threshold_deg_C, const double melt_factor);
 

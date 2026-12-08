@@ -22,11 +22,12 @@ double get_saturated_fraction(const soil_column_state * soil_state, int zone)
 }
 
 // Find water table depth
-double get_water_table_depth_mm(const soil_column_state * soil_state, int * zone)
+double get_water_table_depth_mm(const soil_column_state * soil_state, int * zone_ptr)
 {
     const zone_parameters * zp = soil_state->zone_params;
     double wt_depth_mm = (double)zp->lower_depth_mm[zp->zone_count - 1]; // Initialize with lowest possible table depth
-    for(int zone = zp->zone_count - 1; zone >= 0; zone --)
+    int zone;
+    for(zone = zp->zone_count - 1; zone >= 0; zone --)
     {
         // Find saturated fraction of this zone.
         double saturated_fract = get_saturated_fraction(soil_state, zone);
@@ -41,6 +42,8 @@ double get_water_table_depth_mm(const soil_column_state * soil_state, int * zone
             break;
         }
     }
+    *zone_ptr = zone; // Save off zone in case useful
+    
     return wt_depth_mm;
 }
 
@@ -187,22 +190,22 @@ void process_tile_drainage(soil_column_state * soil_state, const weather_timeste
     int tbl_zone   = drain_zone;
     double tbl_depth_mm = get_water_table_depth_mm(soil_state, &tbl_zone);
     double hydr_head_mm = tile_geom->d_cl - tbl_depth_mm;
+    if(hydr_head_mm <= 0.0) return; // If water table is not above tile, no drainage occurs
     double k_mm_day = zp->k_saturated[drain_zone] * (S_PER_DAY/UM_PER_MM);
 
-    // Find drainable fraction of drainage zone
-    double drainable_fraction = min(max(0.0,(1.0 - get_saturated_fraction(soil_state,drain_zone))),1.0);
-
     // Compute Hooghoudt drainage rate
+    double hoog_num     = 8.0 * k_mm_day * tile_geom->d_eq * hydr_head_mm +
+                          4 * k_mm_day * hydr_head_mm * hydr_head_mm;
     double drain_mm_day = fmin(12.7, // 0.5 inch/day, from Minnesota Drainage Guide, Table 4-2. Also see text in Solution later on same page for pothole context
-                          fmax(
-                            ((8 * k_mm_day * tile_geom->d_eq * hydr_head_mm) + (4 * k_mm_day * pow(hydr_head_mm, 2.0)) 
-                            / 
-                            pow(tile_geom->l_space, 2.0)),
-                            0.0
-                           ));
+                          fmax(0.0, hoog_num / (tile_geom->l_space * tile_geom->l_space)));
     
     // Drain water
-    soil_state->zone_water_mm[drain_zone] -= fmin(soil_state->zone_water_mm[drain_zone],drain_mm_day);
+    int drain_zone_h_mm = zp->lower_depth_mm[drain_zone] - zp->upper_depth_mm[drain_zone];
+    double fc_mm        = zp->v_field_cap[drain_zone] * drain_zone_h_mm; // Field capacity for whole drain zone
+    double drain_h_mm   = fmax(0.0, zp->lower_depth_mm[drain_zone] - tile_geom->d_cl); // Drain height above bottom
+    double sub_sat_mm   = drain_h_mm * fmax(0.0, zp->v_saturated[drain_zone] - zp->v_field_cap[drain_zone]); // Max saturation mm below drain
+    double drainable_mm = fmax(0.0, soil_state->zone_water_mm[drain_zone] - (fc_mm + sub_sat_mm)); // All drain zone water, less field capacity part and below-tile saturation.
+    soil_state->zone_water_mm[drain_zone] -= fmin(drainable_mm, drain_mm_day);
 }
 
 // Process and update soil column state for current timestep
