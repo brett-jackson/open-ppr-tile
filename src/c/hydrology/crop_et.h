@@ -180,10 +180,16 @@ typedef enum PPR_STATES
 #define DOY_NA 0U
 
 typedef struct KC_ROW {
+    // FAO-56 Table 12
     double kc_ini;
     double kc_mid;
     double kc_end;
     double max_height;
+    // FAO-56 Table 11
+    double fL_ini; // Fraction of development occupied by this state
+    double fL_dev;
+    double fL_mid;
+    double fL_late;
 } KC_ROW;
 
 typedef struct STATE_CROP_ROW {
