@@ -215,7 +215,7 @@ void process_tile_drainage(soil_column_state * soil_state, const environ_update 
 }
 
 // Following FAO-56 and Hargreaves & Samani, 1985
-void process_evapotranspiration(const environ_update * environ, const locality_data * locality)
+void process_evapotranspiration(soil_column_state * soil_state, const environ_update * environ, const locality_data * locality)
 {
     // Calculate solar radiation
     double inv_rel_sun_dist = 1.0 + 0.033 * cos(RAD_PER_DAY * environ->day_of_year);  // m
@@ -232,6 +232,45 @@ void process_evapotranspiration(const environ_update * environ, const locality_d
     double ref_ET         = fmax(0, 0.0023 * sol_rad_evap * (mean_temp_degC + 17.8) * sqrt(fmax(0.0, environ->max_temp_degC - environ->min_temp_degC)));
     double crop_Kc        = kc_interp(locality->state, environ->crop, environ->day_of_year); //
     double crop_ET        = ref_ET * crop_Kc;
+
+    // Exit if frozen
+    if (mean_temp_degC <= 0.0 || soil_state->snow_water_eq_mm > 0.0) return;
+
+    // Get the max height and kc to find difference with bare soil
+    const zone_parameters * zp = soil_state->zone_params;
+    const KC_ROW * kc_row      = kc_row_lookup(environ->crop);
+    double h_max  = kc_row ? kc_row->max_height : 1.0; //
+    double kc_mid = kc_row ? kc_row->kc_mid     : 1.15;
+
+    // FAO-56 (76): Exposed soil fractional kc, derived from current kc
+    double kc_frac = fmax(0.0, fmin(1.0, (crop_Kc - KC_DEFAULT) / fmax(0.1, kc_mid - KC_DEFAULT)));
+    double cover   = fmin(0.90, pow(kc_frac, 1.0 + 0.5 * h_max)); // Estimate fraction of exposed soil
+    double evp_max = crop_ET * (1.0 - cover); // Possible evaporation
+    double trn_max = crop_ET * cover;         // Possible transpiration
+    
+    // FAO-56 (73-74): Surface evap from readily evaporable water (REW)
+    double surf_d = zp->lower_depth_mm[0] - zp->upper_depth_mm[0]; // Surface depth
+    double f_cap1 = zp->v_field_cap[0] * surf_d; // Field capacity mm
+    double wp_hf1 = 0.5 * zp->v_wilt_point[0] * surf_d; // (73)
+    double tew    = fmax(FLOAT_EPS, f_cap1 - wp_hf1); // Total evaporable water
+    double rew    = fmin(9.0, 0.4 * tew); // loam/clay-loam FAO-56 Table 19, readily evaporable water
+    double evp_d  = fmax(0.0, f_cap1 - soil_state->zone_water_mm[0]); // Water evaporated in day
+    double coef1  = (evp_d <= rew) ? 1.0 : fmax(0.0, (tew - evp_d) / fmax(FLOAT_EPS, tew - rew)); // Evap reduction coefficient
+    double e_adj  = fmin(fmax(0.0, soil_state->zone_water_mm[0] - wp_hf1), evp_max * coef1); // Adjusted evap from max, capped by water evaporability
+
+    // FAO-56 (82-84): Root-zone transpiration
+    double sub_h  = zp->lower_depth_mm[1] - zp->upper_depth_mm[1];
+    double f_cap2 = zp->v_field_cap[1]  * sub_h;
+    double wp_hf2 = zp->v_wilt_point[1] * sub_h;
+    double taw    = fmax(FLOAT_EPS, f_cap2 - wp_hf2); // Total available water
+    double raw    = 0.55 * taw; // 0.55 is very common p val
+    double trn_d  = fmax(0.0, wp_hf2 - soil_state->zone_water_mm[1]); // Depletion from transpiration of root zone mm
+    double coef2  = (trn_d <= raw) ? 1.0 : fmax(0.0, (taw - trn_d) / fmax(FLOAT_EPS, taw - raw));
+    double t_adj  = fmin(fmax(0.0, soil_state->zone_water_mm[1] - wp_hf2), trn_max * coef2); // Adjusted transpiration from max, capped by water availability
+
+    // FINALLY remove ET for the day
+    soil_state->zone_water_mm[0] -= e_adj;
+    soil_state->zone_water_mm[1] -= t_adj;
 }
 
 // Process and update soil column state for current timestep
@@ -247,7 +286,8 @@ void process_water_state(soil_column_state * soil_state, const environ_update * 
     {
         process_tile_drainage(soil_state, environ, tile_geom);
     }
-
+    process_evapotranspiration(soil_state, environ, locality);
+    
     // Remove runoff here, since it is more visible in case we want to do something with it later
     soil_state->surface_water_mm = 0.0;
 }
