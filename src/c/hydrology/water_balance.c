@@ -42,8 +42,8 @@ double get_water_table_depth_mm(const soil_column_state * soil_state, int * zone
             break;
         }
     }
-    *zone_ptr = zone; // Save off zone in case useful
-    
+    if (zone_ptr) *zone_ptr = zone; // Save off zone in case useful. Will be -1 if water table is above surface.
+
     return wt_depth_mm;
 }
 
