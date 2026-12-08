@@ -1,7 +1,7 @@
 #include "penman_monteith.h"
 #include <stddef.h>
 
-KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
+const KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
 {
     // Crop lookup table (FAO-56 Table 12):
     // Single (time-averaged) crop coefficients, Kc, and mean maximum plant heights for non-stressed,
@@ -169,7 +169,7 @@ KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
     };
 
     // Get crop entry
-    KC_ROW * lookup = NULL;
+    const KC_ROW * lookup = NULL;
     if((crop >= 0) && (crop < CROP_COUNT))
     {
         lookup = &KC_CROP_LOOKUP[crop];
