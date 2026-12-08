@@ -49,7 +49,7 @@ double get_water_table_depth_mm(const soil_column_state * soil_state, int * zone
 }
 
 // Calculate daily snow melt in mm
-void process_snow_melt(soil_column_state * soil_state, const weather_timestep * weather, const double melt_threshold_deg_C, const double melt_factor)
+void process_snow_melt(soil_column_state * soil_state, const weather_update * weather, const double melt_threshold_deg_C, const double melt_factor)
 {
     double max_snow_melt_mm = 0.0;
     double mean_temp_degC   = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
@@ -72,7 +72,7 @@ void process_snow_melt(soil_column_state * soil_state, const weather_timestep * 
 }
 
 // Adjusts current snow water equivalent, return liquid water inputs in mm from liquid precip and snowmelt
-void process_precipitation(soil_column_state * soil_state, const weather_timestep * weather)
+void process_precipitation(soil_column_state * soil_state, const weather_update * weather)
 {
     // Calculate change in SWE. Can explore intraday temperature variations eventually, but this suffices for now.
     double mean_temp_degC = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
@@ -133,7 +133,7 @@ void process_infiltration(soil_column_state * soil_state)
 
 // I would love to use Richards' equation for this, but it isn't justified by the time resolution (even at 1 hour probably)
 // Process water above field capacity
-void process_percolation(soil_column_state * soil_state, const weather_timestep * weather)
+void process_percolation(soil_column_state * soil_state, const weather_update * weather)
 {
     // Convenient pointer for zone parameters
     const zone_parameters * zp = soil_state->zone_params;
@@ -181,7 +181,7 @@ void process_percolation(soil_column_state * soil_state, const weather_timestep 
 }
 
 // Use Hooghoudt to find tile effect
-void process_tile_drainage(soil_column_state * soil_state, const weather_timestep * weather, const tile_geometry * tile_geom)
+void process_tile_drainage(soil_column_state * soil_state, const weather_update * weather, const tile_geometry * tile_geom)
 {
     // Convenient pointer for zone parameters
     const zone_parameters * zp = soil_state->zone_params;
@@ -215,7 +215,7 @@ void process_tile_drainage(soil_column_state * soil_state, const weather_timeste
 
 // 
 // Following FAO-56 and Hargreaves & Samani, 1985
-void process_evapotranspiration(const weather_timestep * weather, int day_of_year, double latitude_deg)
+void process_evapotranspiration(const weather_update * weather, int day_of_year, double latitude_deg)
 {
     // Calculate solar radiation
     double inv_rel_sun_dist = 1.0 + 0.033 * cos(RAD_PER_DAY * day_of_year);     // m
@@ -229,13 +229,13 @@ void process_evapotranspiration(const weather_timestep * weather, int day_of_yea
     // Get reference ET from Hargreaves & Samani, 1985
     double mean_temp_degC = (weather->min_temp_degC + weather->max_temp_degC) / 2.0;
     double sol_rad_evap   = sol_rad_flux / FLUX_TO_VAP;
-    double ref_ET         = fmax(0, 0.0023 * sol_rad_evap * (mean_temp_degC + 17.8) * sqrt(fmax(0, weather->max_temp_degC - weather->min_temp_degC)));
+    double ref_ET         = fmax(0, 0.0023 * sol_rad_evap * (mean_temp_degC + 17.8) * sqrt(fmax(0.0, weather->max_temp_degC - weather->min_temp_degC)));
     double crop_Kc        = 1.0; //
     double crop_ET        = crop_Kc * crop_Kc;
 }
 
 // Process and update soil column state for current timestep
-void process_water_state(soil_column_state * soil_state, const weather_timestep * weather, const tile_geometry * tile_geom)
+void process_water_state(soil_column_state * soil_state, const weather_update * weather, const tile_geometry * tile_geom)
 {
     // Update soil column state for this timestep
     // Ordering is NOT commutative
@@ -253,7 +253,7 @@ void process_water_state(soil_column_state * soil_state, const weather_timestep 
 }
 
 // Create timeline of simulated tile drained and undrained values for a single site
-void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const weather_timestep * weather_array, wb_outputs * outputs)
+void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const weather_update * weather_array, wb_outputs * outputs)
 {
     // Tile geometry
     const tile_geometry td_tile_geom = {    // td = Tile Drained

@@ -52,11 +52,11 @@ typedef struct zone_parameters {
 } zone_parameters;
 
 // Weather state for timestep
-typedef struct weather_timestep {
+typedef struct weather_update {
     double precip_mm;      // Rain/snow water equivalent in millimeters
     double min_temp_degC;  // Minimum temperature for timestep, degrees Celsius
     double max_temp_degC;  // Maximum temperature for timestep, degrees Celsius
-} weather_timestep;
+} weather_update;
 
 // Soil state values that need to persist between timesteps
 typedef struct soil_column_state {
@@ -90,20 +90,20 @@ double get_saturated_fraction(const soil_column_state * soil_state, int zone);
 
 double get_water_table_depth_mm(const soil_column_state * soil_state, int * zone_ptr);
 
-void process_snow_melt(soil_column_state * soil_state, const weather_timestep * weather, const double melt_threshold_deg_C, const double melt_factor);
+void process_snow_melt(soil_column_state * soil_state, const weather_update * weather, const double melt_threshold_deg_C, const double melt_factor);
 
-void process_precipitation(soil_column_state * soil_state, const weather_timestep * weather);
+void process_precipitation(soil_column_state * soil_state, const weather_update * weather);
 
 void process_infiltration(soil_column_state * soil_state); // zone_params should be passed after slicing, from Luo et al. (2012)
 
-void process_percolation(soil_column_state * soil_state, const weather_timestep * weather);
+void process_percolation(soil_column_state * soil_state, const weather_update * weather);
 
-void process_tile_drainage(soil_column_state * soil_state, const weather_timestep * weather, const tile_geometry * tile_geom);
+void process_tile_drainage(soil_column_state * soil_state, const weather_update * weather, const tile_geometry * tile_geom);
 
-void process_evapotranspiration(const weather_timestep * weather, int day_of_year, double latitude_deg);
+void process_evapotranspiration(const weather_update * weather, int day_of_year, double latitude_deg);
 
-void process_water_state(soil_column_state * soil_state, const weather_timestep * weather_array, const tile_geometry * tile_geom);
+void process_water_state(soil_column_state * soil_state, const weather_update * weather_array, const tile_geometry * tile_geom);
 
-void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const weather_timestep * weather_array, wb_outputs * outputs);
+void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const weather_update * weather_array, wb_outputs * outputs);
 
 #endif
