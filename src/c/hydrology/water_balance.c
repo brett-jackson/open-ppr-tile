@@ -214,12 +214,12 @@ void process_tile_drainage(soil_column_state * soil_state, const environ_update 
 }
 
 // Following FAO-56 and Hargreaves & Samani, 1985
-void process_evapotranspiration(const environ_update * environ, double latitude_deg)
+void process_evapotranspiration(const environ_update * environ, const locality_data * locality)
 {
     // Calculate solar radiation
     double inv_rel_sun_dist = 1.0 + 0.033 * cos(RAD_PER_DAY * environ->day_of_year);  // m
     double solar_dec        = 0.409 * sin(RAD_PER_DAY * environ->day_of_year - 1.39); // Radians
-    double latitude         = latitude_deg * (RAD_PER_DEG);                           // Radians
+    double latitude         = locality->lat_deg * (RAD_PER_DEG);                      // Radians
     double sunset_hr_ang    = acos(-tan(latitude) * tan(solar_dec));                  // Radians
     double earth_norm_comp  = sunset_hr_ang * sin(latitude)* sin(solar_dec) +         // Probably average daily component of radiation given incidence angle
                               cos(sunset_hr_ang) * cos(latitude) * sin(sunset_hr_ang);//          
@@ -252,7 +252,7 @@ void process_water_state(soil_column_state * soil_state, const environ_update * 
 }
 
 // Create timeline of simulated tile drained and undrained values for a single site
-void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const environ_update * weather_array, const * locality loc, wb_outputs * outputs)
+void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const environ_update * environ_array, const locality_data * locality, wb_outputs * outputs)
 {
     // Tile geometry
     const tile_geometry td_tile_geom = {    // td = Tile Drained
