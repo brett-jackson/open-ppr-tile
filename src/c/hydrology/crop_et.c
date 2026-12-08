@@ -3,10 +3,10 @@
 
 const KC_ROW * kc_row_lookup(CROP_OPTIONS crop)
 {
-    // Crop lookup table (FAO-56 Table 12):
-    // Single (time-averaged) crop coefficients, Kc, and mean maximum plant heights for non-stressed,
-    // well-managed crops in subhumid climates (RHmin ~= 45%, u2 ~= 2 m/s) for use with the FAO
-    // Penman-Monteith ETo.
+    // Crop lookup table from FAO-56 Table 12:
+    // "Single (time-averaged) crop coefficients, Kc, and mean maximum plant heights for non-stressed,
+    //  well-managed crops in subhumid climates (RHmin ~= 45%, u2 ~= 2 m/s) for use with the FAO
+    //  Penman-Monteith ETo."
     static const KC_ROW KC_CROP_LOOKUP[CROP_COUNT] = {
                                                          /*|--------- FAO-56 TABLE 12 ---------|--------- FAO-56 TABLE 11 ---------|    |-------- NASS STATES --------|-------------------- COMMENTS -------------------|*/
       /*|                  CROP NAME                   |   | Kc ini | Kc mid | Kc end | Hmax m | fL ini | fL dev | fL mid | fL lt  |    | IA | MN | MT | NE | ND | SD | FAO-56 T11 Basis     | Notes                    |*/
