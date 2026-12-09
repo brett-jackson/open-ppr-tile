@@ -360,6 +360,8 @@ double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
             if (row_try && (!fallback || row_try->acres_2009 > fallback->acres_2009)) fallback = row_try;
         }
         sc_row = fallback;
+        if(!sc_row) sc_row = state_crop_row_lookup(state, CROP_SPRING_WHEAT);
+        if(!sc_row) sc_row = state_crop_row_lookup(state, CROP_MAIZE_FIELD);
         if(!sc_row) return KC_DEFAULT;
     }
     // Interpolate start/end date
@@ -392,29 +394,38 @@ double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
         return KC_DEFAULT;
     }
 
-    // Protect against bad values
-    if((kc_row->fL_late <= FLOAT_EPS) ||
-        kc_row->fL_ini + kc_row->fL_dev + kc_row->fL_mid + kc_row->fL_late <= FLOAT_EPS) 
-    {
-        return KC_DEFAULT;
+    // Fallback to generic annual fractions if Table 11 had no entry (e.g., canola, pasture)
+    double fL_ini  = kc_row->fL_ini;
+    double fL_dev  = kc_row->fL_dev;
+    double fL_mid  = kc_row->fL_mid;
+    double fL_late = kc_row->fL_late;
+    if((fL_late <= FLOAT_EPS) ||
+        (fL_ini + fL_dev + fL_mid + fL_late <= FLOAT_EPS))
+    { // Average of values from Maize, Soybeans, Spring Wheat / Barley / Oats, Sunflower, Dry Beans, Potato
+        fL_ini  = 0.18;
+        fL_dev  = 0.25;
+        fL_mid  = 0.37;
+        fL_late = 0.20;
     }
 
     // Find Kc interp range
-    if(doy_frac < kc_row->fL_ini)
+    if(doy_frac < fL_ini)
     {
         kc_est = kc_row->kc_ini;
     }
-    else if(doy_frac < kc_row->fL_ini + kc_row->fL_dev)
+    else if(doy_frac < fL_ini + fL_dev)
     {
-        kc_est = fmin(kc_row->kc_ini + (doy_frac - kc_row->fL_ini) * (kc_row->kc_mid - kc_row->kc_ini) / kc_row->fL_dev, kc_row->kc_mid);
+        kc_est = (fL_dev > FLOAT_EPS)
+            ? fmin(kc_row->kc_ini + (doy_frac - fL_ini) * (kc_row->kc_mid - kc_row->kc_ini) / fL_dev, kc_row->kc_mid)
+            : kc_row->kc_mid;
     }
-    else if(doy_frac < kc_row->fL_ini + kc_row->fL_dev + kc_row->fL_mid)
+    else if(doy_frac < fL_ini + fL_dev + fL_mid)
     {
         kc_est = kc_row->kc_mid;
     }
     else
     {
-        kc_est = fmax(kc_row->kc_mid + (doy_frac - (kc_row->fL_ini + kc_row->fL_dev + kc_row->fL_mid)) * (kc_row->kc_end - kc_row->kc_mid) / kc_row->fL_late, kc_row->kc_end);
+        kc_est = fmax(kc_row->kc_mid + (doy_frac - (fL_ini + fL_dev + fL_mid)) * (kc_row->kc_end - kc_row->kc_mid) / fL_late, kc_row->kc_end);
     }
     
     
