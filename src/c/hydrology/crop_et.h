@@ -193,6 +193,10 @@ typedef struct KC_ROW {
     double fL_dev;
     double fL_mid;
     double fL_late;
+    // FAO-56 Table 22
+    double zr_min_m;
+    double zr_max_m; 
+    double p_depl;   // soil water deplation factor under no-stress conditions
 } KC_ROW;
 
 typedef struct STATE_CROP_ROW {
