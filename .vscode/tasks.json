@@ -1,0 +1,44 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build C Debug (water_balance_r.so)",
+      "type": "shell",
+      "command": "make",
+      "args": ["-C", "${workspaceFolder}/src/c/hydrology", "debug-rlib"],
+      "group": "build",
+      "problemMatcher": ["$gcc"],
+      "presentation": {
+        "reveal": "silent",
+        "panel": "shared"
+      }
+    },
+    {
+      "label": "Build C Debug (hydrology_task.bin)",
+      "type": "shell",
+      "command": "make",
+      "args": ["-C", "${workspaceFolder}/src/c/hydrology", "debug"],
+      "group": "build",
+      "problemMatcher": ["$gcc"],
+      "presentation": {
+        "reveal": "silent",
+        "panel": "shared"
+      }
+    },
+    {
+      "label": "Build C Release (all)",
+      "type": "shell",
+      "command": "make",
+      "args": ["-C", "${workspaceFolder}/src/c/hydrology", "clean", "all"],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$gcc"],
+      "presentation": {
+        "reveal": "silent",
+        "panel": "shared"
+      }
+    }
+  ]
+}

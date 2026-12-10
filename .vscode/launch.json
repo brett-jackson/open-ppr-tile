@@ -1,0 +1,72 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug C Water Balance via R (Validation)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "/Library/Frameworks/R.framework/Resources/bin/exec/R",
+      "args": [
+        "--no-save",
+        "--no-restore",
+        "-f",
+        "/Users/brettjackson/.gemini/antigravity/brain/b6d09932-fc3e-45bc-8610-7b79207cfd71/scratch/validate_c_water_balance.R"
+      ],
+      "stopAtEntry": false,
+      "cwd": "${workspaceFolder}",
+      "environment": [
+        {
+          "name": "R_HOME",
+          "value": "/Library/Frameworks/R.framework/Resources"
+        },
+        {
+          "name": "WB_NO_REBUILD",
+          "value": "1"
+        }
+      ],
+      "externalConsole": false,
+      "MIMode": "lldb",
+      "preLaunchTask": "Build C Debug (water_balance_r.so)"
+    },
+    {
+      "name": "Debug C Water Balance via Active R File",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "/Library/Frameworks/R.framework/Resources/bin/exec/R",
+      "args": [
+        "--no-save",
+        "--no-restore",
+        "-f",
+        "${file}"
+      ],
+      "stopAtEntry": false,
+      "cwd": "${workspaceFolder}",
+      "environment": [
+        {
+          "name": "R_HOME",
+          "value": "/Library/Frameworks/R.framework/Resources"
+        },
+        {
+          "name": "WB_NO_REBUILD",
+          "value": "1"
+        }
+      ],
+      "externalConsole": false,
+      "MIMode": "lldb",
+      "preLaunchTask": "Build C Debug (water_balance_r.so)"
+    },
+    {
+      "name": "Debug hydrology_task.bin",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/src/c/hydrology/hydrology_task.bin",
+      "args": [],
+      "stopAtEntry": false,
+      "cwd": "${workspaceFolder}/src/c/hydrology",
+      "environment": [],
+      "externalConsole": false,
+      "MIMode": "lldb",
+      "preLaunchTask": "Build C Debug (hydrology_task.bin)"
+    }
+  ]
+}
