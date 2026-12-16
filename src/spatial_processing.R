@@ -1,4 +1,5 @@
 source("src/grib_precip.R")
+source("src/clients/plss_cadnsdi.R")
 source("src/clients/usda_cdl.R")
 source("src/clients/gnatsgo_nrcs.R")
 source("src/clients/daymet.R")
@@ -13,11 +14,10 @@ cached_geoids <- sub("_quarters\\.parquet$", "", list.files("data/cdl/counties",
 if (!all(counties_5070$GEOID %in% cached_geoids)) {
     print("No CDL cache available, starting preprocessing toolchain.")
     # Ensure spatial data is complete
-    source("src/preprocessing.R")
-    print("Preprocessing complete.")
+    plss_result <- client_fetch(create_plss_client(), counties_sf = counties_5070, load_merged = TRUE)
 
     # Read PLSS quarters from .gpkg
-    quarters <- st_read("data/plss/plss_quarters_5070.gpkg", quiet = TRUE)
+    quarters <- plss_result$quarters
     print("Quarters read from .gpkg.")
 
     # Calculate centerpoints of PLSS quarters
