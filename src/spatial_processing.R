@@ -14,7 +14,7 @@ CONUS_ALBERS_CRS_STRING     <- "EPSG:5070"
 HYDROLOGY_C_SOURCE_DIR      <- "src/c/hydrology/"
 HYDROLOGY_BIN_PATH          <- "src/c/hydrology/hydrology_task.bin"
 HYDROLOGY_TASK_GRIB_EXTRACT <- "1"
-GRIB_BATCH_WORKER_CORES     <- 8L
+GRIB_BATCH_WORKER_CORES     <- 8L # Force int interpretation
 
 ##
 ## Client Initialization
