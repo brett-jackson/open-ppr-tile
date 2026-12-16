@@ -24,3 +24,7 @@ renv/staging/
 __pycache__
 *.o
 *.bin
+*.so
+*.plist
+*.bin.yml
+*.so.yml
