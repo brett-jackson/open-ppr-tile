@@ -1,27 +1,19 @@
 #!/usr/bin/env python3
-"""Streaming radar-gauge precipitation fetcher & lossless native GRIB cropper.
+"""Streaming radar-gauge precipitation client & lossless native GRIB cropper.
 
 Downloads operational NOAA Stage IV (4 km daily 24h) and NOAA MRMS (1 km hourly
-01h) precipitation archives, crops each GRIB1/GRIB2 file *immediately in memory*
-to a generously buffered Prairie Pothole Region (5-state ND/SD/MN/IA/MT) box
-while preserving the exact native GRIB1/GRIB2 format and pixel grid, and backs
-up completed yearly archives (.tar.zst) to Google Drive.
+01h) precipitation archives, crops each GRIB1/GRIB2 file immediately in memory
+to a buffered Prairie Pothole Region (ND/SD/MN/IA/MT) bounding box while
+preserving exact native GRIB format and grid geometry, and optionally archives
+completed years (.tar.zst) to Google Drive.
 
-Datasets & Date Ranges (through 2026-12-01 by default):
-  1. stage4    : NCEP Stage IV 24h (~4 km HRAP polar stereographic, GRIB1/GRIB2)
-                 2002-01-01 .. end_date  (IEM archive)
-  2. mrms_s3   : NOAA MRMS MultiSensor_QPE_01H_Pass2 (~1 km regular_ll, GRIB2)
-                 2020-10-14 .. end_date  (AWS S3 noaa-mrms-pds, no auth)
-  3. mrms_iem  : NOAA MRMS GaugeCorr_QPE_01H (~1 km regular_ll, GRIB2)
-                 2015-05-01 .. 2020-10-13 (IEM MTArchive)
-
-Buffered PPR Bounding Box (undercropped ~2 deg / ~200 km around 5-state PLSS):
-  lon in [-118.5, -87.0], lat in [37.5, 52.0]
-
-Dependencies:
-  - Python 3 with numpy, requests, rasterio (e.g. ppr-drainage/.venv/bin/python)
-  - Homebrew eccodes (/opt/homebrew/lib/libeccodes.dylib)
-  - zstd & gdrive CLI (only for --backup-drive)
+Architecture:
+  - Explicit `FetchStatus` state enum for per-file cache/download outcomes.
+  - `WorkerRuntime` encapsulates per-process ecCodes cropper, HTTP session,
+    and shared cross-process rate limiter state.
+  - `RadarDatasetClient` abstract base class standardizes all three datasets
+    (`StageFourIemClient`, `MrmsAwsClient`, `MrmsIemClient`) under a uniform
+    yearly fetch + manifest + Drive-backup interface.
 
 Usage examples:
   python src/clients/radar_precip.py --datasets stage4 --workers 3 --backup-drive
@@ -32,842 +24,1302 @@ Usage examples:
 
 from __future__ import annotations
 
+import abc
 import argparse
 import ctypes
-import datetime as dt
+import datetime as datetime_module
+import enum
 import gzip
 import json
-import multiprocessing as mp
+import multiprocessing as multiprocessing_module
 import os
 import re
 import shlex
-import shutil
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.parse
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as xml_element_tree
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
-import rasterio
-from rasterio.io import MemoryFile
-from rasterio.warp import transform
 import requests
+from rasterio.io import MemoryFile
+from rasterio.warp import transform as transform_coordinates
 
 # ---------------------------------------------------------------------------
-# Configuration constants
+# Spatial Extent & Dataset Date Ranges
 # ---------------------------------------------------------------------------
 
-# Generously buffered bounding box around 5-state (ND, SD, MN, IA, MT) PLSS
-# quarters ([-116.36, -89.26] x [39.22, 50.27]) with ~2 deg (~200 km) buffer.
-LON_MIN = -118.5
-LON_MAX = -87.0
-LAT_MIN = 37.5
-LAT_MAX = 52.0
+# Buffered bounding box (~2 deg / ~200 km) around 5-state PPR PLSS quarters
+BBOX_MIN_LONGITUDE_DEGREES = -118.5
+BBOX_MAX_LONGITUDE_DEGREES = -87.0
+BBOX_MIN_LATITUDE_DEGREES  = 37.5
+BBOX_MAX_LATITUDE_DEGREES  = 52.0
+WGS84_CRS_EPSG_STRING      = "EPSG:4326"
+DEGREES_FULL_CIRCLE        = 360.0
+DEGREES_HALF_CIRCLE        = 180.0
 
-DEFAULT_OUT_DIR = Path(__file__).resolve().parents[2] / "data" / "radar_precip"
-DEFAULT_END_DATE = dt.date(2026, 12, 1)
+DEFAULT_OUTPUT_DIRECTORY   = Path(__file__).resolve().parents[2] / "data" / "radar_precip"
+DEFAULT_END_DATE           = datetime_module.date(2026, 12, 1)
 
-STAGE4_START = dt.date(2002, 1, 1)
-MRMS_IEM_START = dt.date(2015, 5, 1)
-MRMS_IEM_END = dt.date(2020, 10, 13)
-MRMS_S3_START = dt.date(2020, 10, 14)
+STAGE_FOUR_START_DATE      = datetime_module.date(2002, 1, 1)
+MRMS_IEM_START_DATE        = datetime_module.date(2015, 5, 1)
+MRMS_IEM_END_DATE          = datetime_module.date(2020, 10, 13)
+MRMS_AWS_START_DATE        = datetime_module.date(2020, 10, 14)
 
-USER_AGENT = "open-ppr-tile-research/1.0 (hydrology-radar-precip-fetcher)"
+STAGE_FOUR_SUBDIRECTORY    = "stage4_24h"
+MRMS_AWS_SUBDIRECTORY      = "mrms_multisensor_01h"
+MRMS_IEM_SUBDIRECTORY      = "mrms_gaugecorr_01h"
 
-IEM_ST4_BASE = "https://mesonet.agron.iastate.edu/archive/data"
-IEM_MRMS_BASE = "https://mtarchive.geol.iastate.edu"
-AWS_MRMS_BASE = "https://noaa-mrms-pds.s3.amazonaws.com"
-AWS_MRMS_PRODUCT = "CONUS/MultiSensor_QPE_01H_Pass2_00.00"
+# ---------------------------------------------------------------------------
+# Remote HTTP Endpoints, Retries, & Rate Limiting
+# ---------------------------------------------------------------------------
 
-# Default parent folder in Google Drive: ppr-data/07_open-ppr-tile-caches
-DEFAULT_GDRIVE_PARENT_ID = "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD"
-DEFAULT_GDRIVE_SUBFOLDER = "radar_precip"
+HTTP_USER_AGENT               = "open-ppr-tile-research/1.0 (hydrology-radar-precip-fetcher)"
+IEM_STAGE_FOUR_BASE_URL       = "https://mesonet.agron.iastate.edu/archive/data"
+IEM_MRMS_BASE_URL             = "https://mtarchive.geol.iastate.edu"
+AWS_MRMS_BASE_URL             = "https://noaa-mrms-pds.s3.amazonaws.com"
+AWS_MRMS_PRODUCT_PREFIX       = "CONUS/MultiSensor_QPE_01H_Pass2_00.00"
+AWS_S3_XML_NAMESPACE          = {"s3": "http://s3.amazonaws.com/doc/2006-03-01/"}
+AWS_S3_LIST_MAX_KEYS          = 1000
+AWS_S3_LIST_MAX_ATTEMPTS      = 5
+AWS_S3_LIST_TIMEOUT_SECONDS   = 30
+AWS_S3_LIST_BACKOFF_BASE_SEC  = 1.5
 
-ECCODES_CANDIDATES = [
+HTTP_POOL_CONNECTIONS         = 4
+HTTP_POOL_MAX_SIZE            = 4
+HTTP_DEFAULT_MAX_RETRIES      = 6
+HTTP_DEFAULT_TIMEOUT_SECONDS  = 45
+HTTP_RETRY_BACKOFF_BASE_SEC   = 1.5
+HTTP_RETRY_BACKOFF_CAP_SEC    = 30.0
+HTTP_EXCEPTION_BACKOFF_BASE   = 1.0
+HTTP_EXCEPTION_BACKOFF_CAP    = 20.0
+HTTP_STATUS_OK                = 200
+HTTP_STATUS_NOT_FOUND         = 404
+HTTP_STATUS_FAILED_TRANSPORT  = -1
+HTTP_RETRYABLE_STATUS_CODES   = (429, 500, 502, 503, 504)
+DEFAULT_AWS_WORKER_COUNT      = 6
+DEFAULT_IEM_WORKER_COUNT      = 2
+DEFAULT_IEM_REQUESTS_PER_SEC  = 2.5
+
+# ---------------------------------------------------------------------------
+# ecCodes GRIB Cropping & File Validation Constants
+# ---------------------------------------------------------------------------
+
+ECCODES_LIBRARY_CANDIDATES = [
     "/opt/homebrew/lib/libeccodes.dylib",
     "/usr/local/lib/libeccodes.dylib",
     "libeccodes.dylib",
     "libeccodes.so",
 ]
+ECCODES_STRING_BUFFER_BYTES   = 256
+GRIB_EDITION_ONE              = 1
+GRIB_SCAN_POSITIVE_FLAG       = 1
+GRIB_GRID_TYPE_REGULAR_LL     = "regular_ll"
+GRIB_GRID_TYPE_POLAR_STEREO   = "polar_stereographic"
+GRIB_SIMPLE_PACKING_TYPE      = "grid_simple"
+GRIB_SIGNATURE_COORD_DECIMALS = 6
+PERIMETER_SAMPLE_POINT_COUNT  = 64
+POLAR_CROP_BORDER_CELLS       = 3
+GRIB1_CORNER_SEARCH_CELLS     = 15
+GRIB1_MILLIDEGREE_DECIMALS    = 3
+PIXEL_CENTER_OFFSET           = 0.5
+MIN_VALID_GRIB_BYTES          = 128
+HOURS_PER_COMPLETE_DAY        = 24
+GZIP_SUFFIX_CHARACTER_COUNT   = 3
+
+# ---------------------------------------------------------------------------
+# Progress Logging, Manifests, & Google Drive Backup Constants
+# ---------------------------------------------------------------------------
+
+STAGE_FOUR_LOG_INTERVAL_FILES = 50
+MRMS_AWS_LOG_INTERVAL_DAYS    = 25
+MRMS_IEM_LOG_INTERVAL_DAYS    = 15
+BYTES_PER_MEGABYTE            = 1e6
+MANIFEST_MAX_NOTE_SAMPLES     = 50
+MANIFEST_JSON_INDENT_SPACES   = 2
+
+DEFAULT_GDRIVE_PARENT_ID      = "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD"
+DEFAULT_GDRIVE_SUBFOLDER      = "radar_precip"
+GDRIVE_CLI_MAX_RETRIES        = 6
+GDRIVE_RETRY_BACKOFF_BASE_SEC = 2.0
+GDRIVE_RETRY_BACKOFF_CAP_SEC  = 45.0
+ZSTD_COMPRESSION_LEVEL        = 3
+UNKNOWN_REMOTE_FILE_SIZE      = -1
+
+MRMS_FILENAME_TIMESTAMP_REGEX = re.compile(r"_(\d{8})-(\d{2})\d{4}\.grib2\.gz$")
+HTML_GRIB_GZ_HREF_REGEX       = re.compile(r'href="([^"]+\.grib2\.gz)"')
+GDRIVE_FOLDER_ID_REGEX        = re.compile(r"ID:\s*([A-Za-z0-9_-]+)")
 
 
 # ---------------------------------------------------------------------------
-# Per-process ecCodes C wrapper (lossless native GRIB1 & GRIB2 cropping)
+# Explicit State Enums & Structured Task/Result Records
+# ---------------------------------------------------------------------------
+
+class FetchStatus(str, enum.Enum):
+    """Explicit outcome states for a single GRIB download-and-crop task."""
+    DOWNLOADED     = "ok"
+    CACHED_SKIP    = "skip"
+    MISSING_REMOTE = "missing"
+    FAILED         = "err"
+
+
+@dataclass(frozen=True)
+class GribFetchTask:
+    """Single remote GRIB download and in-memory crop specification."""
+    source_url: str
+    output_path: str
+    is_gzipped: bool
+
+
+@dataclass(frozen=True)
+class GribFetchOutcome:
+    """Result returned by a worker for one GRIB file."""
+    status: FetchStatus
+    output_path: str
+    byte_count: int
+    detail_message: str
+
+
+# ---------------------------------------------------------------------------
+# Per-Process ecCodes C Wrapper (Lossless Native GRIB1 & GRIB2 Cropping)
 # ---------------------------------------------------------------------------
 
 class EcCodesCropper:
     """In-process lossless native GRIB1/GRIB2 spatial subsetter via libeccodes."""
 
-    def __init__(self, lon_min: float, lon_max: float, lat_min: float, lat_max: float):
-        self.lon_min = lon_min
-        self.lon_max = lon_max
-        self.lat_min = lat_min
-        self.lat_max = lat_max
-        self.lib = self._load_lib()
-        self._bind_signatures()
-        # Cache exact index crop plans keyed by grid signature so static grids
-        # (HRAP 1121x881, MRMS 7000x3500) only solve CRS/corner math once.
-        self._plan_cache: Dict[Tuple, Dict] = {}
+    def __init__(
+        self,
+        min_longitude: float,
+        max_longitude: float,
+        min_latitude: float,
+        max_latitude: float,
+    ) -> None:
+        self.min_longitude = min_longitude
+        self.max_longitude = max_longitude
+        self.min_latitude  = min_latitude
+        self.max_latitude  = max_latitude
+        self.library       = self._load_eccodes_library()
+        self._bind_c_signatures()
+        # Cache exact index crop plans per grid signature so static grids solve CRS once
+        self._crop_plan_cache: Dict[Tuple, Dict] = {}
 
     @staticmethod
-    def _load_lib() -> ctypes.CDLL:
-        last_err = None
-        for path in ECCODES_CANDIDATES:
-            if os.path.sep in path and not os.path.exists(path):
+    def _load_eccodes_library() -> ctypes.CDLL:
+        last_error: Optional[OSError] = None
+        for candidate_path in ECCODES_LIBRARY_CANDIDATES:
+            if os.path.sep in candidate_path and not os.path.exists(candidate_path):
                 continue
             try:
-                return ctypes.CDLL(path)
-            except OSError as exc:
-                last_err = exc
+                return ctypes.CDLL(candidate_path)
+            except OSError as error_object:
+                last_error = error_object
         raise RuntimeError(
-            f"Could not load libeccodes from {ECCODES_CANDIDATES}: {last_err}"
+            f"Could not load libeccodes from {ECCODES_LIBRARY_CANDIDATES}: {last_error}"
         )
 
-    def _bind_signatures(self) -> None:
-        lib = self.lib
-        c_void_p = ctypes.c_void_p
-        c_char_p = ctypes.c_char_p
-        c_int = ctypes.c_int
-        c_long = ctypes.c_long
-        c_double = ctypes.c_double
-        c_size_t = ctypes.c_size_t
+    def _bind_c_signatures(self) -> None:
+        # Declare ctypes argument and return types for all libeccodes calls
+        library = self.library
+        void_ptr   = ctypes.c_void_p
+        char_ptr   = ctypes.c_char_p
+        int_type   = ctypes.c_int
+        long_type  = ctypes.c_long
+        double_type = ctypes.c_double
+        size_type  = ctypes.c_size_t
 
-        lib.codes_handle_new_from_message_copy.argtypes = [c_void_p, c_void_p, c_size_t]
-        lib.codes_handle_new_from_message_copy.restype = c_void_p
-        lib.codes_handle_delete.argtypes = [c_void_p]
-        lib.codes_handle_delete.restype = c_int
-        lib.codes_get_long.argtypes = [c_void_p, c_char_p, ctypes.POINTER(c_long)]
-        lib.codes_get_long.restype = c_int
-        lib.codes_set_long.argtypes = [c_void_p, c_char_p, c_long]
-        lib.codes_set_long.restype = c_int
-        lib.codes_get_double.argtypes = [c_void_p, c_char_p, ctypes.POINTER(c_double)]
-        lib.codes_get_double.restype = c_int
-        lib.codes_set_double.argtypes = [c_void_p, c_char_p, c_double]
-        lib.codes_set_double.restype = c_int
-        lib.codes_get_size.argtypes = [c_void_p, c_char_p, ctypes.POINTER(c_size_t)]
-        lib.codes_get_size.restype = c_int
-        lib.codes_get_double_array.argtypes = [
-            c_void_p, c_char_p, ctypes.POINTER(c_double), ctypes.POINTER(c_size_t)
+        library.codes_handle_new_from_message_copy.argtypes = [void_ptr, void_ptr, size_type]
+        library.codes_handle_new_from_message_copy.restype  = void_ptr
+        library.codes_handle_delete.argtypes                = [void_ptr]
+        library.codes_handle_delete.restype                 = int_type
+        library.codes_get_long.argtypes                     = [void_ptr, char_ptr, ctypes.POINTER(long_type)]
+        library.codes_get_long.restype                      = int_type
+        library.codes_set_long.argtypes                     = [void_ptr, char_ptr, long_type]
+        library.codes_set_long.restype                      = int_type
+        library.codes_get_double.argtypes                   = [void_ptr, char_ptr, ctypes.POINTER(double_type)]
+        library.codes_get_double.restype                    = int_type
+        library.codes_set_double.argtypes                   = [void_ptr, char_ptr, double_type]
+        library.codes_set_double.restype                    = int_type
+        library.codes_get_size.argtypes                     = [void_ptr, char_ptr, ctypes.POINTER(size_type)]
+        library.codes_get_size.restype                      = int_type
+        library.codes_get_double_array.argtypes = [
+            void_ptr, char_ptr, ctypes.POINTER(double_type), ctypes.POINTER(size_type)
         ]
-        lib.codes_get_double_array.restype = c_int
-        lib.codes_set_double_array.argtypes = [
-            c_void_p, c_char_p, ctypes.POINTER(c_double), c_size_t
+        library.codes_get_double_array.restype = int_type
+        library.codes_set_double_array.argtypes = [
+            void_ptr, char_ptr, ctypes.POINTER(double_type), size_type
         ]
-        lib.codes_set_double_array.restype = c_int
-        lib.codes_get_string.argtypes = [
-            c_void_p, c_char_p, c_char_p, ctypes.POINTER(c_size_t)
+        library.codes_set_double_array.restype = int_type
+        library.codes_get_string.argtypes = [
+            void_ptr, char_ptr, char_ptr, ctypes.POINTER(size_type)
         ]
-        lib.codes_get_string.restype = c_int
-        lib.codes_set_string.argtypes = [
-            c_void_p, c_char_p, c_char_p, ctypes.POINTER(c_size_t)
+        library.codes_get_string.restype = int_type
+        library.codes_set_string.argtypes = [
+            void_ptr, char_ptr, char_ptr, ctypes.POINTER(size_type)
         ]
-        lib.codes_set_string.restype = c_int
-        lib.codes_get_message.argtypes = [
-            c_void_p, ctypes.POINTER(c_void_p), ctypes.POINTER(c_size_t)
+        library.codes_set_string.restype = int_type
+        library.codes_get_message.argtypes = [
+            void_ptr, ctypes.POINTER(void_ptr), ctypes.POINTER(size_type)
         ]
-        lib.codes_get_message.restype = c_int
+        library.codes_get_message.restype = int_type
 
-    def _g_long(self, h, k: str) -> int:
-        v = ctypes.c_long()
-        rc = self.lib.codes_get_long(h, k.encode(), ctypes.byref(v))
-        if rc != 0:
-            raise RuntimeError(f"ecCodes get_long({k}) failed with rc={rc}")
-        return v.value
-
-    def _s_long(self, h, k: str, val: int) -> None:
-        rc = self.lib.codes_set_long(h, k.encode(), int(val))
-        if rc != 0:
-            raise RuntimeError(f"ecCodes set_long({k}={val}) failed with rc={rc}")
-
-    def _g_dbl(self, h, k: str) -> float:
-        v = ctypes.c_double()
-        rc = self.lib.codes_get_double(h, k.encode(), ctypes.byref(v))
-        if rc != 0:
-            raise RuntimeError(f"ecCodes get_double({k}) failed with rc={rc}")
-        return v.value
-
-    def _s_dbl(self, h, k: str, val: float) -> None:
-        rc = self.lib.codes_set_double(h, k.encode(), float(val))
-        if rc != 0:
-            raise RuntimeError(f"ecCodes set_double({k}={val}) failed with rc={rc}")
-
-    def _g_str(self, h, k: str) -> str:
-        buf = ctypes.create_string_buffer(256)
-        sz = ctypes.c_size_t(256)
-        rc = self.lib.codes_get_string(h, k.encode(), buf, ctypes.byref(sz))
-        if rc != 0:
-            raise RuntimeError(f"ecCodes get_string({k}) failed with rc={rc}")
-        return buf.value.decode("ascii", errors="replace")
-
-    def _s_str(self, h, k: str, val: str) -> None:
-        b = val.encode("ascii")
-        sz = ctypes.c_size_t(len(b))
-        rc = self.lib.codes_set_string(h, k.encode(), b, ctypes.byref(sz))
-        if rc != 0:
-            raise RuntimeError(f"ecCodes set_string({k}={val}) failed with rc={rc}")
-
-    def _g_arr(self, h, k: str) -> np.ndarray:
-        sz = ctypes.c_size_t()
-        rc = self.lib.codes_get_size(h, k.encode(), ctypes.byref(sz))
-        if rc != 0:
-            raise RuntimeError(f"ecCodes get_size({k}) failed with rc={rc}")
-        arr = np.empty(sz.value, dtype=np.float64)
-        rc = self.lib.codes_get_double_array(
-            h, k.encode(), arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), ctypes.byref(sz)
+    def _get_long(self, message_handle, key_name: str) -> int:
+        output_value = ctypes.c_long()
+        return_code = self.library.codes_get_long(
+            message_handle, key_name.encode(), ctypes.byref(output_value)
         )
-        if rc != 0:
-            raise RuntimeError(f"ecCodes get_double_array({k}) failed with rc={rc}")
-        return arr
+        if return_code != 0:
+            raise RuntimeError(f"ecCodes get_long({key_name}) failed with rc={return_code}")
+        return output_value.value
 
-    def _s_arr(self, h, k: str, arr: np.ndarray) -> None:
-        arr = np.ascontiguousarray(arr, dtype=np.float64)
-        rc = self.lib.codes_set_double_array(
-            h, k.encode(), arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), arr.size
+    def _set_long(self, message_handle, key_name: str, value: int) -> None:
+        return_code = self.library.codes_set_long(message_handle, key_name.encode(), int(value))
+        if return_code != 0:
+            raise RuntimeError(f"ecCodes set_long({key_name}={value}) failed with rc={return_code}")
+
+    def _get_double(self, message_handle, key_name: str) -> float:
+        output_value = ctypes.c_double()
+        return_code = self.library.codes_get_double(
+            message_handle, key_name.encode(), ctypes.byref(output_value)
         )
-        if rc != 0:
-            raise RuntimeError(f"ecCodes set_double_array({k}) failed with rc={rc}")
+        if return_code != 0:
+            raise RuntimeError(f"ecCodes get_double({key_name}) failed with rc={return_code}")
+        return output_value.value
 
-    def _get_message_bytes(self, h) -> bytes:
-        ptr = ctypes.c_void_p()
-        sz = ctypes.c_size_t()
-        rc = self.lib.codes_get_message(h, ctypes.byref(ptr), ctypes.byref(sz))
-        if rc != 0:
-            raise RuntimeError(f"ecCodes get_message failed with rc={rc}")
-        return ctypes.string_at(ptr.value, sz.value)
+    def _set_double(self, message_handle, key_name: str, value: float) -> None:
+        return_code = self.library.codes_set_double(message_handle, key_name.encode(), float(value))
+        if return_code != 0:
+            raise RuntimeError(f"ecCodes set_double({key_name}={value}) failed with rc={return_code}")
 
-    def _build_regular_ll_plan(self, h, ni: int, nj: int) -> Dict:
-        la1 = self._g_dbl(h, "latitudeOfFirstGridPointInDegrees")
-        lo1 = self._g_dbl(h, "longitudeOfFirstGridPointInDegrees")
-        la2 = self._g_dbl(h, "latitudeOfLastGridPointInDegrees")
-        lo2 = self._g_dbl(h, "longitudeOfLastGridPointInDegrees")
-        use_360 = lo1 > 180.0 or lo2 > 180.0
-        lon_lo = self.lon_min + 360.0 if use_360 else self.lon_min
-        lon_hi = self.lon_max + 360.0 if use_360 else self.lon_max
-        lats = np.linspace(la1, la2, nj)
-        lons = np.linspace(lo1, lo2, ni)
-        j_idx = np.where((lats >= self.lat_min) & (lats <= self.lat_max))[0]
-        i_idx = np.where((lons >= lon_lo) & (lons <= lon_hi))[0]
-        if len(j_idx) == 0 or len(i_idx) == 0:
+    def _get_string(self, message_handle, key_name: str) -> str:
+        string_buffer = ctypes.create_string_buffer(ECCODES_STRING_BUFFER_BYTES)
+        buffer_length = ctypes.c_size_t(ECCODES_STRING_BUFFER_BYTES)
+        return_code = self.library.codes_get_string(
+            message_handle, key_name.encode(), string_buffer, ctypes.byref(buffer_length)
+        )
+        if return_code != 0:
+            raise RuntimeError(f"ecCodes get_string({key_name}) failed with rc={return_code}")
+        return string_buffer.value.decode("ascii", errors="replace")
+
+    def _set_string(self, message_handle, key_name: str, value: str) -> None:
+        encoded_bytes = value.encode("ascii")
+        byte_length = ctypes.c_size_t(len(encoded_bytes))
+        return_code = self.library.codes_set_string(
+            message_handle, key_name.encode(), encoded_bytes, ctypes.byref(byte_length)
+        )
+        if return_code != 0:
+            raise RuntimeError(f"ecCodes set_string({key_name}={value}) failed with rc={return_code}")
+
+    def _get_double_array(self, message_handle, key_name: str) -> np.ndarray:
+        element_count = ctypes.c_size_t()
+        return_code = self.library.codes_get_size(
+            message_handle, key_name.encode(), ctypes.byref(element_count)
+        )
+        if return_code != 0:
+            raise RuntimeError(f"ecCodes get_size({key_name}) failed with rc={return_code}")
+        values_array = np.empty(element_count.value, dtype=np.float64)
+        return_code = self.library.codes_get_double_array(
+            message_handle,
+            key_name.encode(),
+            values_array.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+            ctypes.byref(element_count),
+        )
+        if return_code != 0:
+            raise RuntimeError(f"ecCodes get_double_array({key_name}) failed with rc={return_code}")
+        return values_array
+
+    def _set_double_array(self, message_handle, key_name: str, values_array: np.ndarray) -> None:
+        contiguous_array = np.ascontiguousarray(values_array, dtype=np.float64)
+        return_code = self.library.codes_set_double_array(
+            message_handle,
+            key_name.encode(),
+            contiguous_array.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+            contiguous_array.size,
+        )
+        if return_code != 0:
+            raise RuntimeError(f"ecCodes set_double_array({key_name}) failed with rc={return_code}")
+
+    def _get_message_bytes(self, message_handle) -> bytes:
+        message_pointer = ctypes.c_void_p()
+        message_length = ctypes.c_size_t()
+        return_code = self.library.codes_get_message(
+            message_handle, ctypes.byref(message_pointer), ctypes.byref(message_length)
+        )
+        if return_code != 0:
+            raise RuntimeError(f"ecCodes get_message failed with rc={return_code}")
+        return ctypes.string_at(message_pointer.value, message_length.value)
+
+    def _build_regular_latlon_crop_plan(
+        self, message_handle, grid_columns: int, grid_rows: int
+    ) -> Dict:
+        # Read first/last grid corners and normalize longitude convention (0..360 vs -180..180)
+        first_latitude  = self._get_double(message_handle, "latitudeOfFirstGridPointInDegrees")
+        first_longitude = self._get_double(message_handle, "longitudeOfFirstGridPointInDegrees")
+        last_latitude   = self._get_double(message_handle, "latitudeOfLastGridPointInDegrees")
+        last_longitude  = self._get_double(message_handle, "longitudeOfLastGridPointInDegrees")
+
+        uses_360_longitude = first_longitude > DEGREES_HALF_CIRCLE or last_longitude > DEGREES_HALF_CIRCLE
+        query_min_lon = self.min_longitude + DEGREES_FULL_CIRCLE if uses_360_longitude else self.min_longitude
+        query_max_lon = self.max_longitude + DEGREES_FULL_CIRCLE if uses_360_longitude else self.max_longitude
+
+        # Slice row and column indices overlapping the target bounding box
+        grid_latitudes  = np.linspace(first_latitude, last_latitude, grid_rows)
+        grid_longitudes = np.linspace(first_longitude, last_longitude, grid_columns)
+        matching_rows = np.where(
+            (grid_latitudes >= self.min_latitude) & (grid_latitudes <= self.max_latitude)
+        )[0]
+        matching_cols = np.where(
+            (grid_longitudes >= query_min_lon) & (grid_longitudes <= query_max_lon)
+        )[0]
+        if len(matching_rows) == 0 or len(matching_cols) == 0:
             raise RuntimeError("Empty intersection with regular_ll grid")
-        j0, j1 = int(j_idx[0]), int(j_idx[-1])
-        i0, i1 = int(i_idx[0]), int(i_idx[-1])
+
+        row_start, row_end = int(matching_rows[0]), int(matching_rows[-1])
+        col_start, col_end = int(matching_cols[0]), int(matching_cols[-1])
         return {
-            "gridType": "regular_ll",
-            "j0": j0,
-            "j1": j1,
-            "i0": i0,
-            "i1": i1,
-            "ni_new": i1 - i0 + 1,
-            "nj_new": j1 - j0 + 1,
-            "la1_new": float(lats[j0]),
-            "lo1_new": float(lons[i0]),
-            "la2_new": float(lats[j1]),
-            "lo2_new": float(lons[i1]),
+            "grid_type":       GRIB_GRID_TYPE_REGULAR_LL,
+            "row_start":       row_start,
+            "row_end":         row_end,
+            "col_start":       col_start,
+            "col_end":         col_end,
+            "cropped_columns": col_end - col_start + 1,
+            "cropped_rows":    row_end - row_start + 1,
+            "first_latitude":  float(grid_latitudes[row_start]),
+            "first_longitude": float(grid_longitudes[col_start]),
+            "last_latitude":   float(grid_latitudes[row_end]),
+            "last_longitude":  float(grid_longitudes[col_end]),
         }
 
-    def _build_polar_stereo_plan(self, h, raw_bytes: bytes, ed: int, ni: int, nj: int) -> Dict:
-        lo1_orig = self._g_dbl(h, "longitudeOfFirstGridPointInDegrees")
-        j_pos = self._g_long(h, "jScansPositively")
+    def _build_polar_stereographic_crop_plan(
+        self,
+        message_handle,
+        raw_grib_bytes: bytes,
+        grib_edition: int,
+        grid_columns: int,
+        grid_rows: int,
+    ) -> Dict:
+        original_first_lon = self._get_double(message_handle, "longitudeOfFirstGridPointInDegrees")
+        j_scans_positively = self._get_long(message_handle, "jScansPositively")
 
-        # Project dense perimeter of buffered WGS84 bbox using GDAL/rasterio's exact CRS
-        # for this GRIB file so the cropped origin aligns to <1 m in GDAL/terra/rasterio!
-        with MemoryFile(raw_bytes) as mem:
-            with mem.open() as ds:
-                crs = ds.crs
-                tf = ds.transform
-                inv_tf = ~tf
+        # Project dense perimeter of WGS84 bbox using GDAL/rasterio's native CRS for sub-meter match
+        with MemoryFile(raw_grib_bytes) as memory_file:
+            with memory_file.open() as dataset:
+                native_crs = dataset.crs
+                forward_affine = dataset.transform
+                inverse_affine = ~forward_affine
 
-                xs_deg = np.linspace(self.lon_min, self.lon_max, 64)
-                ys_deg = np.linspace(self.lat_min, self.lat_max, 64)
-                perim_lon = np.concatenate([
-                    xs_deg, xs_deg,
-                    np.full_like(ys_deg, self.lon_min),
-                    np.full_like(ys_deg, self.lon_max),
+                lon_samples = np.linspace(self.min_longitude, self.max_longitude, PERIMETER_SAMPLE_POINT_COUNT)
+                lat_samples = np.linspace(self.min_latitude, self.max_latitude, PERIMETER_SAMPLE_POINT_COUNT)
+                perimeter_lons = np.concatenate([
+                    lon_samples, lon_samples,
+                    np.full_like(lat_samples, self.min_longitude),
+                    np.full_like(lat_samples, self.max_longitude),
                 ])
-                perim_lat = np.concatenate([
-                    np.full_like(xs_deg, self.lat_min),
-                    np.full_like(xs_deg, self.lat_max),
-                    ys_deg, ys_deg,
+                perimeter_lats = np.concatenate([
+                    np.full_like(lon_samples, self.min_latitude),
+                    np.full_like(lon_samples, self.max_latitude),
+                    lat_samples, lat_samples,
                 ])
-                px, py = transform("EPSG:4326", crs, perim_lon.tolist(), perim_lat.tolist())
-                cols, rows = [], []
-                for x, y in zip(px, py):
-                    c, r = inv_tf * (x, y)
-                    cols.append(c)
-                    rows.append(r)
-                cols = np.asarray(cols)
-                rows = np.asarray(rows)
+                projected_xs, projected_ys = transform_coordinates(
+                    WGS84_CRS_EPSG_STRING, native_crs, perimeter_lons.tolist(), perimeter_lats.tolist()
+                )
+                pixel_cols, pixel_rows = [], []
+                for proj_x, proj_y in zip(projected_xs, projected_ys):
+                    col_float, row_float = inverse_affine * (proj_x, proj_y)
+                    pixel_cols.append(col_float)
+                    pixel_rows.append(row_float)
+                pixel_cols_array = np.asarray(pixel_cols)
+                pixel_rows_array = np.asarray(pixel_rows)
 
-                # Convert rasterio rows (top=0) to GRIB j index
-                if j_pos == 1:
-                    grib_js = (nj - 1) - rows
+                # Convert rasterio top-down rows into GRIB j-index orientation
+                if j_scans_positively == GRIB_SCAN_POSITIVE_FLAG:
+                    grib_row_indices = (grid_rows - 1) - pixel_rows_array
                 else:
-                    grib_js = rows
+                    grib_row_indices = pixel_rows_array
 
-                i0_req = max(0, int(np.floor(cols.min())) - 3)
-                i1_req = min(ni - 1, int(np.ceil(cols.max())) + 3)
-                j0_req = max(0, int(np.floor(grib_js.min())) - 3)
-                j1_req = min(nj - 1, int(np.ceil(grib_js.max())) + 3)
+                requested_col_start = max(0, int(np.floor(pixel_cols_array.min())) - POLAR_CROP_BORDER_CELLS)
+                requested_col_end   = min(grid_columns - 1, int(np.ceil(pixel_cols_array.max())) + POLAR_CROP_BORDER_CELLS)
+                requested_row_start = max(0, int(np.floor(grib_row_indices.min())) - POLAR_CROP_BORDER_CELLS)
+                requested_row_end   = min(grid_rows - 1, int(np.ceil(grib_row_indices.max())) + POLAR_CROP_BORDER_CELLS)
 
-                if ed == 1:
-                    # GRIB1 stores La1/Lo1 to 0.001 deg (millidegrees).
-                    # Search slightly outward (never shrinking coverage!) for the
-                    # corner pixel whose exact CRS (lat, lon) lands closest to an
-                    # integer millidegree, giving sub-meter grid alignment!
-                    best = None
-                    j_lo = max(0, j0_req - 15)
-                    i_lo = max(0, i0_req - 15)
-                    for jg in range(j_lo, j0_req + 1):
-                        rr = (nj - 1 - jg) if j_pos == 1 else jg
-                        for ig in range(i_lo, i0_req + 1):
-                            x, y = tf * (ig + 0.5, rr + 0.5)
-                            lo, la = transform(crs, "EPSG:4326", [x], [y])
-                            lo, la = lo[0], la[0]
-                            err = abs(la - round(la, 3)) + abs(lo - round(lo, 3))
-                            if best is None or err < best[0]:
-                                best = (err, jg, ig, la, lo)
-                    _, j0, i0, la1_new, lo1_new = best
+                # For GRIB1 (millidegree corner precision), pick outward corner minimizing rounding error
+                if grib_edition == GRIB_EDITION_ONE:
+                    best_corner = None
+                    search_row_min = max(0, requested_row_start - GRIB1_CORNER_SEARCH_CELLS)
+                    search_col_min = max(0, requested_col_start - GRIB1_CORNER_SEARCH_CELLS)
+                    for candidate_grib_row in range(search_row_min, requested_row_start + 1):
+                        raster_row = (
+                            (grid_rows - 1 - candidate_grib_row)
+                            if j_scans_positively == GRIB_SCAN_POSITIVE_FLAG
+                            else candidate_grib_row
+                        )
+                        for candidate_col in range(search_col_min, requested_col_start + 1):
+                            center_x, center_y = forward_affine * (
+                                candidate_col + PIXEL_CENTER_OFFSET,
+                                raster_row + PIXEL_CENTER_OFFSET,
+                            )
+                            corner_lon_list, corner_lat_list = transform_coordinates(
+                                native_crs, WGS84_CRS_EPSG_STRING, [center_x], [center_y]
+                            )
+                            corner_lon, corner_lat = corner_lon_list[0], corner_lat_list[0]
+                            millidegree_error = (
+                                abs(corner_lat - round(corner_lat, GRIB1_MILLIDEGREE_DECIMALS)) +
+                                abs(corner_lon - round(corner_lon, GRIB1_MILLIDEGREE_DECIMALS))
+                            )
+                            if best_corner is None or millidegree_error < best_corner[0]:
+                                best_corner = (
+                                    millidegree_error,
+                                    candidate_grib_row,
+                                    candidate_col,
+                                    corner_lat,
+                                    corner_lon,
+                                )
+                    _, row_start, col_start, new_first_lat, new_first_lon = best_corner
                 else:
-                    j0, i0 = j0_req, i0_req
-                    rr = (nj - 1 - j0) if j_pos == 1 else j0
-                    x, y = tf * (i0 + 0.5, rr + 0.5)
-                    lo, la = transform(crs, "EPSG:4326", [x], [y])
-                    la1_new, lo1_new = float(la[0]), float(lo[0])
+                    row_start, col_start = requested_row_start, requested_col_start
+                    raster_row = (
+                        (grid_rows - 1 - row_start)
+                        if j_scans_positively == GRIB_SCAN_POSITIVE_FLAG
+                        else row_start
+                    )
+                    center_x, center_y = forward_affine * (
+                        col_start + PIXEL_CENTER_OFFSET,
+                        raster_row + PIXEL_CENTER_OFFSET,
+                    )
+                    corner_lon_list, corner_lat_list = transform_coordinates(
+                        native_crs, WGS84_CRS_EPSG_STRING, [center_x], [center_y]
+                    )
+                    new_first_lat = float(corner_lat_list[0])
+                    new_first_lon = float(corner_lon_list[0])
 
-                if lo1_orig < 0 and lo1_new > 180.0:
-                    lo1_new -= 360.0
-                elif lo1_orig >= 0 and lo1_new < 0:
-                    lo1_new += 360.0
+                # Match original GRIB longitude sign convention
+                if original_first_lon < 0.0 and new_first_lon > DEGREES_HALF_CIRCLE:
+                    new_first_lon -= DEGREES_FULL_CIRCLE
+                elif original_first_lon >= 0.0 and new_first_lon < 0.0:
+                    new_first_lon += DEGREES_FULL_CIRCLE
 
                 return {
-                    "gridType": "polar_stereographic",
-                    "j0": j0,
-                    "j1": j1_req,
-                    "i0": i0,
-                    "i1": i1_req,
-                    "ni_new": i1_req - i0 + 1,
-                    "nj_new": j1_req - j0 + 1,
-                    "la1_new": float(la1_new),
-                    "lo1_new": float(lo1_new),
+                    "grid_type":       GRIB_GRID_TYPE_POLAR_STEREO,
+                    "row_start":       row_start,
+                    "row_end":         requested_row_end,
+                    "col_start":       col_start,
+                    "col_end":         requested_col_end,
+                    "cropped_columns": requested_col_end - col_start + 1,
+                    "cropped_rows":    requested_row_end - row_start + 1,
+                    "first_latitude":  float(new_first_lat),
+                    "first_longitude": float(new_first_lon),
                 }
 
-    def crop(self, raw_bytes: bytes) -> bytes:
-        h = self.lib.codes_handle_new_from_message_copy(None, raw_bytes, len(raw_bytes))
-        if not h:
+    def crop(self, raw_grib_bytes: bytes) -> bytes:
+        # Decode raw GRIB message into an ecCodes handle
+        message_handle = self.library.codes_handle_new_from_message_copy(
+            None, raw_grib_bytes, len(raw_grib_bytes)
+        )
+        if not message_handle:
             raise RuntimeError("Failed to decode GRIB message")
+
         try:
-            ed = self._g_long(h, "edition")
-            gt = self._g_str(h, "gridType")
-            ni = self._g_long(h, "Ni")
-            nj = self._g_long(h, "Nj")
-            la1 = round(self._g_dbl(h, "latitudeOfFirstGridPointInDegrees"), 6)
-            lo1 = round(self._g_dbl(h, "longitudeOfFirstGridPointInDegrees"), 6)
-            sig = (ed, gt, ni, nj, la1, lo1)
+            grib_edition    = self._get_long(message_handle, "edition")
+            grid_type       = self._get_string(message_handle, "gridType")
+            grid_columns    = self._get_long(message_handle, "Ni")
+            grid_rows       = self._get_long(message_handle, "Nj")
+            first_latitude  = round(
+                self._get_double(message_handle, "latitudeOfFirstGridPointInDegrees"),
+                GRIB_SIGNATURE_COORD_DECIMALS,
+            )
+            first_longitude = round(
+                self._get_double(message_handle, "longitudeOfFirstGridPointInDegrees"),
+                GRIB_SIGNATURE_COORD_DECIMALS,
+            )
+            grid_signature = (
+                grib_edition, grid_type, grid_columns, grid_rows, first_latitude, first_longitude
+            )
 
-            plan = self._plan_cache.get(sig)
-            if plan is None:
-                if gt == "regular_ll":
-                    plan = self._build_regular_ll_plan(h, ni, nj)
-                elif gt == "polar_stereographic":
-                    plan = self._build_polar_stereo_plan(h, raw_bytes, ed, ni, nj)
+            # Reuse cached index crop plan for identical grid geometries
+            crop_plan = self._crop_plan_cache.get(grid_signature)
+            if crop_plan is None:
+                if grid_type == GRIB_GRID_TYPE_REGULAR_LL:
+                    crop_plan = self._build_regular_latlon_crop_plan(
+                        message_handle, grid_columns, grid_rows
+                    )
+                elif grid_type == GRIB_GRID_TYPE_POLAR_STEREO:
+                    crop_plan = self._build_polar_stereographic_crop_plan(
+                        message_handle, raw_grib_bytes, grib_edition, grid_columns, grid_rows
+                    )
                 else:
-                    raise ValueError(f"Unsupported GRIB gridType: {gt}")
-                self._plan_cache[sig] = plan
+                    raise ValueError(f"Unsupported GRIB gridType: {grid_type}")
+                self._crop_plan_cache[grid_signature] = crop_plan
 
-            vals = self._g_arr(h, "values").reshape((nj, ni))
-            sub = vals[plan["j0"] : plan["j1"] + 1, plan["i0"] : plan["i1"] + 1]
+            # Subset raster values and update GRIB grid header metadata
+            full_grid = self._get_double_array(message_handle, "values").reshape((grid_rows, grid_columns))
+            cropped_grid = full_grid[
+                crop_plan["row_start"] : crop_plan["row_end"] + 1,
+                crop_plan["col_start"] : crop_plan["col_end"] + 1,
+            ]
 
-            self._s_long(h, "Ni", plan["ni_new"])
-            self._s_long(h, "Nj", plan["nj_new"])
-            self._s_dbl(h, "latitudeOfFirstGridPointInDegrees", plan["la1_new"])
-            self._s_dbl(h, "longitudeOfFirstGridPointInDegrees", plan["lo1_new"])
-            if gt == "regular_ll":
-                self._s_dbl(h, "latitudeOfLastGridPointInDegrees", plan["la2_new"])
-                self._s_dbl(h, "longitudeOfLastGridPointInDegrees", plan["lo2_new"])
-            flat = sub.ravel()
-            if flat.size > 0 and float(flat.min()) == float(flat.max()):
-                # ecCodes grid_png can emit an invalid empty-Section-7 message
-                # (bitsPerValue != 0 with section7Length == 5) or fail on constant
-                # cropped fields. Always pack constant fields as grid_simple
-                # (bitsPerValue = 0, ~179 bytes, cleanly readable by ecCodes).
-                self._s_str(h, "packingType", "grid_simple")
-                self._s_arr(h, "values", flat)
+            self._set_long(message_handle, "Ni", crop_plan["cropped_columns"])
+            self._set_long(message_handle, "Nj", crop_plan["cropped_rows"])
+            self._set_double(message_handle, "latitudeOfFirstGridPointInDegrees", crop_plan["first_latitude"])
+            self._set_double(message_handle, "longitudeOfFirstGridPointInDegrees", crop_plan["first_longitude"])
+            if grid_type == GRIB_GRID_TYPE_REGULAR_LL:
+                self._set_double(message_handle, "latitudeOfLastGridPointInDegrees", crop_plan["last_latitude"])
+                self._set_double(message_handle, "longitudeOfLastGridPointInDegrees", crop_plan["last_longitude"])
+
+            # Pack constant fields with grid_simple to avoid invalid empty PNG Section 7
+            flattened_values = cropped_grid.ravel()
+            if flattened_values.size > 0 and float(flattened_values.min()) == float(flattened_values.max()):
+                self._set_string(message_handle, "packingType", GRIB_SIMPLE_PACKING_TYPE)
+                self._set_double_array(message_handle, "values", flattened_values)
             else:
                 try:
-                    self._s_arr(h, "values", flat)
+                    self._set_double_array(message_handle, "values", flattened_values)
                 except RuntimeError:
-                    self._s_str(h, "packingType", "grid_simple")
-                    self._s_arr(h, "values", flat)
-            return self._get_message_bytes(h)
+                    self._set_string(message_handle, "packingType", GRIB_SIMPLE_PACKING_TYPE)
+                    self._set_double_array(message_handle, "values", flattened_values)
+
+            return self._get_message_bytes(message_handle)
         finally:
-            self.lib.codes_handle_delete(h)
+            self.library.codes_handle_delete(message_handle)
 
 
 # ---------------------------------------------------------------------------
-# Worker process globals & helpers
+# Encapsulated Per-Process Worker Runtime & Rate Limiter
 # ---------------------------------------------------------------------------
 
-_WORKER_CROPPER: Optional[EcCodesCropper] = None
-_WORKER_SESSION: Optional[requests.Session] = None
-_WORKER_RATE_LOCK = None
-_WORKER_NEXT_TS = None
-_WORKER_MIN_INTERVAL = 0.0
+class WorkerRuntime:
+    """Encapsulates per-worker cropper, HTTP session, and cross-process throttling."""
 
+    def __init__(
+        self,
+        min_longitude: float,
+        max_longitude: float,
+        min_latitude: float,
+        max_latitude: float,
+        rate_lock,
+        next_allowed_timestamp,
+        min_request_interval_seconds: float,
+    ) -> None:
+        self.cropper = EcCodesCropper(min_longitude, max_longitude, min_latitude, max_latitude)
+        self.session = requests.Session()
+        self.session.headers.update({"User-Agent": HTTP_USER_AGENT})
+        http_adapter = requests.adapters.HTTPAdapter(
+            pool_connections=HTTP_POOL_CONNECTIONS,
+            pool_maxsize=HTTP_POOL_MAX_SIZE,
+        )
+        self.session.mount("https://", http_adapter)
+        self.session.mount("http://", http_adapter)
+        self.rate_lock = rate_lock
+        self.next_allowed_timestamp = next_allowed_timestamp
+        self.min_request_interval_seconds = min_request_interval_seconds
 
-def _init_worker(lon_min: float, lon_max: float, lat_min: float, lat_max: float,
-                 rate_lock, next_ts, min_interval: float) -> None:
-    global _WORKER_CROPPER, _WORKER_SESSION, _WORKER_RATE_LOCK, _WORKER_NEXT_TS, _WORKER_MIN_INTERVAL
-    _WORKER_CROPPER = EcCodesCropper(lon_min, lon_max, lat_min, lat_max)
-    _WORKER_SESSION = requests.Session()
-    _WORKER_SESSION.headers.update({"User-Agent": USER_AGENT})
-    adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=4)
-    _WORKER_SESSION.mount("https://", adapter)
-    _WORKER_SESSION.mount("http://", adapter)
-    _WORKER_RATE_LOCK = rate_lock
-    _WORKER_NEXT_TS = next_ts
-    _WORKER_MIN_INTERVAL = min_interval
+    def throttle_request(self) -> None:
+        # Enforce minimum inter-request spacing shared across all worker processes
+        if self.min_request_interval_seconds <= 0.0 or self.rate_lock is None:
+            return
+        with self.rate_lock:
+            current_time = time.monotonic()
+            wait_seconds = self.next_allowed_timestamp.value - current_time
+            if wait_seconds > 0.0:
+                time.sleep(wait_seconds)
+                current_time = time.monotonic()
+            self.next_allowed_timestamp.value = current_time + self.min_request_interval_seconds
 
+    def bump_shared_backoff(self, extra_delay_seconds: float) -> None:
+        # Push back the shared next-request timestamp after 429/5xx responses
+        if self.rate_lock is None:
+            time.sleep(extra_delay_seconds)
+            return
+        with self.rate_lock:
+            target_timestamp = time.monotonic() + extra_delay_seconds
+            if target_timestamp > self.next_allowed_timestamp.value:
+                self.next_allowed_timestamp.value = target_timestamp
 
-def _throttle() -> None:
-    if _WORKER_MIN_INTERVAL <= 0.0 or _WORKER_RATE_LOCK is None:
-        return
-    with _WORKER_RATE_LOCK:
-        now = time.monotonic()
-        wait = _WORKER_NEXT_TS.value - now
-        if wait > 0:
-            time.sleep(wait)
-            now = time.monotonic()
-        _WORKER_NEXT_TS.value = now + _WORKER_MIN_INTERVAL
+    def http_get_bytes(
+        self,
+        request_url: str,
+        max_retries: int = HTTP_DEFAULT_MAX_RETRIES,
+        timeout_seconds: int = HTTP_DEFAULT_TIMEOUT_SECONDS,
+    ) -> Tuple[int, Optional[bytes], str]:
+        # Fetch URL bytes with polite throttling and exponential backoff on 429/5xx
+        last_error_message = ""
+        for attempt_index in range(max_retries):
+            self.throttle_request()
+            try:
+                http_response = self.session.get(request_url, timeout=timeout_seconds)
+                if http_response.status_code == HTTP_STATUS_OK:
+                    return HTTP_STATUS_OK, http_response.content, ""
+                if http_response.status_code == HTTP_STATUS_NOT_FOUND:
+                    return HTTP_STATUS_NOT_FOUND, None, str(HTTP_STATUS_NOT_FOUND)
+                if http_response.status_code in HTTP_RETRYABLE_STATUS_CODES:
+                    retry_after_header = http_response.headers.get("Retry-After")
+                    delay_seconds = (
+                        float(retry_after_header)
+                        if (retry_after_header and retry_after_header.isdigit())
+                        else min(HTTP_RETRY_BACKOFF_CAP_SEC, HTTP_RETRY_BACKOFF_BASE_SEC * (2 ** attempt_index))
+                    )
+                    self.bump_shared_backoff(delay_seconds)
+                    time.sleep(delay_seconds)
+                    last_error_message = f"HTTP {http_response.status_code}"
+                    continue
+                return http_response.status_code, None, f"HTTP {http_response.status_code}"
+            except Exception as error_object:
+                delay_seconds = min(HTTP_EXCEPTION_BACKOFF_CAP, HTTP_EXCEPTION_BACKOFF_BASE * (2 ** attempt_index))
+                time.sleep(delay_seconds)
+                last_error_message = str(error_object)
+        return HTTP_STATUS_FAILED_TRANSPORT, None, last_error_message
 
+    def fetch_and_crop_task(self, fetch_task: GribFetchTask) -> GribFetchOutcome:
+        # Skip files already present and non-corrupt on disk
+        destination_path = Path(fetch_task.output_path)
+        if destination_path.exists() and destination_path.stat().st_size > MIN_VALID_GRIB_BYTES:
+            return GribFetchOutcome(
+                status=FetchStatus.CACHED_SKIP,
+                output_path=fetch_task.output_path,
+                byte_count=destination_path.stat().st_size,
+                detail_message="",
+            )
 
-def _bump_backoff(extra_sec: float) -> None:
-    if _WORKER_RATE_LOCK is None:
-        time.sleep(extra_sec)
-        return
-    with _WORKER_RATE_LOCK:
-        target = time.monotonic() + extra_sec
-        if target > _WORKER_NEXT_TS.value:
-            _WORKER_NEXT_TS.value = target
+        # Download remote GRIB payload
+        status_code, raw_payload, error_detail = self.http_get_bytes(fetch_task.source_url)
+        if status_code == HTTP_STATUS_NOT_FOUND:
+            return GribFetchOutcome(FetchStatus.MISSING_REMOTE, fetch_task.output_path, 0, fetch_task.source_url)
+        if status_code != HTTP_STATUS_OK or raw_payload is None:
+            return GribFetchOutcome(
+                FetchStatus.FAILED, fetch_task.output_path, 0, f"{error_detail} | {fetch_task.source_url}"
+            )
 
-
-def _http_get_bytes(url: str, max_retries: int = 6, timeout: int = 45) -> Tuple[int, Optional[bytes], str]:
-    """Fetch URL with polite throttling and exponential backoff on 429/5xx."""
-    assert _WORKER_SESSION is not None
-    last_err = ""
-    for attempt in range(max_retries):
-        _throttle()
+        # Decompress if gzipped, crop in memory, and write atomically
         try:
-            resp = _WORKER_SESSION.get(url, timeout=timeout)
-            if resp.status_code == 200:
-                return 200, resp.content, ""
-            if resp.status_code == 404:
-                return 404, None, "404"
-            if resp.status_code in (429, 500, 502, 503, 504):
-                retry_after = resp.headers.get("Retry-After")
-                delay = float(retry_after) if (retry_after and retry_after.isdigit()) else min(30.0, 1.5 * (2 ** attempt))
-                _bump_backoff(delay)
-                time.sleep(delay)
-                last_err = f"HTTP {resp.status_code}"
-                continue
-            return resp.status_code, None, f"HTTP {resp.status_code}"
-        except Exception as exc:
-            delay = min(20.0, 1.0 * (2 ** attempt))
-            time.sleep(delay)
-            last_err = str(exc)
-    return -1, None, last_err
+            grib_bytes = gzip.decompress(raw_payload) if fetch_task.is_gzipped else raw_payload
+            cropped_bytes = self.cropper.crop(grib_bytes)
+            write_bytes_atomic(destination_path, cropped_bytes)
+            return GribFetchOutcome(FetchStatus.DOWNLOADED, fetch_task.output_path, len(cropped_bytes), "")
+        except Exception as error_object:
+            return GribFetchOutcome(
+                FetchStatus.FAILED, fetch_task.output_path, 0, f"crop error: {error_object} | {fetch_task.source_url}"
+            )
 
 
-def _atomic_write(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    with open(tmp, "wb") as fh:
-        fh.write(data)
-    os.replace(tmp, path)
+_ACTIVE_WORKER_RUNTIME: Optional[WorkerRuntime] = None
 
 
-def _fetch_and_crop_one(task: Tuple[str, str, bool]) -> Tuple[str, str, int, str]:
-    """Download one GRIB(.gz) URL, crop in memory, write atomically.
-
-    Returns (status, out_path_str, out_bytes, detail)
-      status in {'ok', 'skip', 'missing', 'err'}
-    """
-    url, out_path_str, is_gzipped = task
-    out_path = Path(out_path_str)
-    if out_path.exists() and out_path.stat().st_size > 128:
-        return ("skip", out_path_str, out_path.stat().st_size, "")
-
-    code, raw, err = _http_get_bytes(url)
-    if code == 404:
-        return ("missing", out_path_str, 0, url)
-    if code != 200 or raw is None:
-        return ("err", out_path_str, 0, f"{err} | {url}")
-
-    try:
-        if is_gzipped:
-            raw = gzip.decompress(raw)
-        assert _WORKER_CROPPER is not None
-        cropped = _WORKER_CROPPER.crop(raw)
-        _atomic_write(out_path, cropped)
-        return ("ok", out_path_str, len(cropped), "")
-    except Exception as exc:
-        return ("err", out_path_str, 0, f"crop error: {exc} | {url}")
+def _initialize_worker_process(
+    min_longitude: float,
+    max_longitude: float,
+    min_latitude: float,
+    max_latitude: float,
+    rate_lock,
+    next_allowed_timestamp,
+    min_request_interval_seconds: float,
+) -> None:
+    global _ACTIVE_WORKER_RUNTIME
+    _ACTIVE_WORKER_RUNTIME = WorkerRuntime(
+        min_longitude=min_longitude,
+        max_longitude=max_longitude,
+        min_latitude=min_latitude,
+        max_latitude=max_latitude,
+        rate_lock=rate_lock,
+        next_allowed_timestamp=next_allowed_timestamp,
+        min_request_interval_seconds=min_request_interval_seconds,
+    )
 
 
-# ---------------------------------------------------------------------------
-# Day-level task builders (Stage IV, MRMS S3, MRMS IEM)
-# ---------------------------------------------------------------------------
-
-def _iter_dates(start: dt.date, end: dt.date):
-    cur = start
-    while cur <= end:
-        yield cur
-        cur += dt.timedelta(days=1)
+def write_bytes_atomic(destination_path: Path, payload_bytes: bytes) -> None:
+    # Write payload to a PID-scoped temporary file before atomic rename
+    destination_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = destination_path.with_name(f".{destination_path.name}.{os.getpid()}.tmp")
+    with open(temporary_path, "wb") as output_handle:
+        output_handle.write(payload_bytes)
+    os.replace(temporary_path, destination_path)
 
 
-def _process_stage4_year(year: int, start_date: dt.date, end_date: dt.date,
-                         out_root: Path, workers: int, iem_rps: float) -> Dict:
-    y_start = max(start_date, dt.date(year, 1, 1))
-    y_end = min(end_date, dt.date(year, 12, 31))
-    tasks = []
-    for d in _iter_dates(y_start, y_end):
-        ymd = d.strftime("%Y%m%d")
-        url = f"{IEM_ST4_BASE}/{d:%Y/%m/%d}/stage4/ST4.{ymd}12.24h.grib"
-        out_p = out_root / "stage4_24h" / f"{year:04d}" / f"ST4.{ymd}12.24h.grib"
-        tasks.append((url, str(out_p), False))
-    return _run_task_batch("stage4_24h", year, tasks, out_root, workers, min_interval=(1.0 / iem_rps if iem_rps > 0 else 0.0))
+def iterate_inclusive_dates(
+    start_date: datetime_module.date, end_date: datetime_module.date
+) -> Iterable[datetime_module.date]:
+    current_date = start_date
+    while current_date <= end_date:
+        yield current_date
+        current_date += datetime_module.timedelta(days=1)
 
 
-def _list_s3_day_keys(day: dt.date, session: requests.Session) -> List[str]:
-    prefix = f"{AWS_MRMS_PRODUCT}/{day:%Y%m%d}/"
-    url = f"{AWS_MRMS_BASE}/?list-type=2&prefix={urllib.parse.quote(prefix)}&max-keys=1000"
-    for attempt in range(5):
+def select_one_mrms_key_per_hour(candidate_keys: List[str]) -> Dict[str, str]:
+    # Keep at most one MRMS file per hour, preferring exact top-of-hour HH0000 stamps
+    selected_by_hour: Dict[str, str] = {}
+    for candidate_key in sorted(candidate_keys):
+        filename = candidate_key.rsplit("/", 1)[-1]
+        timestamp_match = MRMS_FILENAME_TIMESTAMP_REGEX.search(filename)
+        if not timestamp_match:
+            continue
+        hour_string = timestamp_match.group(2)
+        if hour_string not in selected_by_hour or filename.endswith(f"-{hour_string}0000.grib2.gz"):
+            selected_by_hour[hour_string] = candidate_key
+    return selected_by_hour
+
+
+def check_cached_complete_day(day_directory: Path, date_compact: str) -> Optional[Dict]:
+    # Short-circuit remote listing when all 24 valid hourly files already exist on disk
+    if not day_directory.exists():
+        return None
+    existing_files = list(day_directory.glob(f"*_{date_compact}-*.grib2"))
+    if len(existing_files) >= HOURS_PER_COMPLETE_DAY and all(
+        file_path.stat().st_size > MIN_VALID_GRIB_BYTES for file_path in existing_files
+    ):
+        return {
+            FetchStatus.DOWNLOADED.value:     0,
+            FetchStatus.CACHED_SKIP.value:    len(existing_files),
+            FetchStatus.MISSING_REMOTE.value: 0,
+            FetchStatus.FAILED.value:         0,
+            "bytes":  sum(file_path.stat().st_size for file_path in existing_files),
+            "errors": [],
+        }
+    return None
+
+
+def _worker_fetch_single_file(fetch_task: GribFetchTask) -> GribFetchOutcome:
+    assert _ACTIVE_WORKER_RUNTIME is not None
+    return _ACTIVE_WORKER_RUNTIME.fetch_and_crop_task(fetch_task)
+
+
+def _list_aws_s3_day_keys(target_date: datetime_module.date, http_session: requests.Session) -> List[str]:
+    prefix = f"{AWS_MRMS_PRODUCT_PREFIX}/{target_date:%Y%m%d}/"
+    list_url = (
+        f"{AWS_MRMS_BASE_URL}/?list-type=2"
+        f"&prefix={urllib.parse.quote(prefix)}&max-keys={AWS_S3_LIST_MAX_KEYS}"
+    )
+    for attempt_index in range(AWS_S3_LIST_MAX_ATTEMPTS):
         try:
-            r = session.get(url, timeout=30)
-            if r.status_code == 200:
-                root = ET.fromstring(r.content)
-                ns = {"s3": "http://s3.amazonaws.com/doc/2006-03-01/"}
-                keys = [e.text for e in root.findall(".//s3:Contents/s3:Key", ns) if e.text and e.text.endswith(".grib2.gz")]
-                return keys
-            time.sleep(1.5 * (2 ** attempt))
+            http_response = http_session.get(list_url, timeout=AWS_S3_LIST_TIMEOUT_SECONDS)
+            if http_response.status_code == HTTP_STATUS_OK:
+                xml_root = xml_element_tree.fromstring(http_response.content)
+                return [
+                    element.text
+                    for element in xml_root.findall(".//s3:Contents/s3:Key", AWS_S3_XML_NAMESPACE)
+                    if element.text and element.text.endswith(".grib2.gz")
+                ]
+            time.sleep(AWS_S3_LIST_BACKOFF_BASE_SEC * (2 ** attempt_index))
         except Exception:
-            time.sleep(1.5 * (2 ** attempt))
+            time.sleep(AWS_S3_LIST_BACKOFF_BASE_SEC * (2 ** attempt_index))
     return []
 
 
-def _process_mrms_s3_day(day_iso: str, out_root_str: str) -> Dict:
-    """Worker-side S3 day fetch + crop (lists day keys once, crops all 24 hours)."""
-    day = dt.date.fromisoformat(day_iso)
-    out_dir = Path(out_root_str) / "mrms_multisensor_01h" / f"{day:%Y}" / f"{day:%m}"
-    # Fast skip check: if >= 24 files for this date already exist, skip S3 listing!
-    ymd = day.strftime("%Y%m%d")
-    if out_dir.exists():
-        existing = list(out_dir.glob(f"*_{ymd}-*.grib2"))
-        if len(existing) >= 24 and all(p.stat().st_size > 128 for p in existing):
-            return {"day": day_iso, "ok": 0, "skip": len(existing), "missing": 0, "err": 0,
-                    "bytes": sum(p.stat().st_size for p in existing), "errors": []}
+def _worker_process_mrms_aws_day(day_iso_string: str, output_root_string: str) -> Dict:
+    assert _ACTIVE_WORKER_RUNTIME is not None
+    target_date = datetime_module.date.fromisoformat(day_iso_string)
+    date_compact = target_date.strftime("%Y%m%d")
+    day_directory = Path(output_root_string) / MRMS_AWS_SUBDIRECTORY / f"{target_date:%Y}" / f"{target_date:%m}"
 
-    assert _WORKER_SESSION is not None
-    keys = _list_s3_day_keys(day, _WORKER_SESSION)
-    if not keys:
-        return {"day": day_iso, "ok": 0, "skip": 0, "missing": 1, "err": 0, "bytes": 0,
-                "errors": [f"empty S3 prefix {day_iso}"]}
+    cached_summary = check_cached_complete_day(day_directory, date_compact)
+    if cached_summary is not None:
+        return cached_summary
 
-    # Keep one file per hour (preferring exact HH0000 if multiple exist)
-    by_hour: Dict[str, str] = {}
-    for k in sorted(keys):
-        fname = k.rsplit("/", 1)[-1]
-        m = re.search(r"_(\d{8})-(\d{2})\d{4}\.grib2\.gz$", fname)
-        if not m:
-            continue
-        hr = m.group(2)
-        if hr not in by_hour or fname.endswith(f"-{hr}0000.grib2.gz"):
-            by_hour[hr] = k
+    day_keys = _list_aws_s3_day_keys(target_date, _ACTIVE_WORKER_RUNTIME.session)
+    if not day_keys:
+        return {
+            FetchStatus.DOWNLOADED.value: 0,
+            FetchStatus.CACHED_SKIP.value: 0,
+            FetchStatus.MISSING_REMOTE.value: 1,
+            FetchStatus.FAILED.value: 0,
+            "bytes": 0,
+            "errors": [f"empty S3 prefix {day_iso_string}"],
+        }
 
-    stats = {"day": day_iso, "ok": 0, "skip": 0, "missing": 0, "err": 0, "bytes": 0, "errors": []}
-    for hr in sorted(by_hour.keys()):
-        key = by_hour[hr]
-        fname = key.rsplit("/", 1)[-1][:-3]  # strip .gz -> .grib2
-        out_p = out_dir / fname
-        url = f"{AWS_MRMS_BASE}/{key}"
-        st, _, nbytes, detail = _fetch_and_crop_one((url, str(out_p), True))
-        stats[st] += 1
-        stats["bytes"] += nbytes
-        if st in ("err", "missing"):
-            stats["errors"].append(detail)
-    return stats
-
-
-def _process_mrms_s3_year(year: int, start_date: dt.date, end_date: dt.date,
-                          out_root: Path, workers: int) -> Dict:
-    y_start = max(start_date, dt.date(year, 1, 1))
-    y_end = min(end_date, dt.date(year, 12, 31))
-    days = [d.isoformat() for d in _iter_dates(y_start, y_end)]
-    t0 = time.monotonic()
-    totals = {"ok": 0, "skip": 0, "missing": 0, "err": 0, "bytes": 0}
-    err_lines: List[str] = []
-
-    with ProcessPoolExecutor(
-        max_workers=workers,
-        initializer=_init_worker,
-        initargs=(LON_MIN, LON_MAX, LAT_MIN, LAT_MAX, None, None, 0.0),
-    ) as ex:
-        futs = [ex.submit(_process_mrms_s3_day, d, str(out_root)) for d in days]
-        done_days = 0
-        for fut in as_completed(futs):
-            res = fut.result()
-            done_days += 1
-            for k in ("ok", "skip", "missing", "err", "bytes"):
-                totals[k] += res[k]
-            err_lines.extend(res["errors"])
-            if done_days % 25 == 0 or done_days == len(days):
-                el = time.monotonic() - t0
-                print(
-                    f"[mrms_multisensor_01h {year}] {done_days}/{len(days)} days | "
-                    f"ok={totals['ok']} skip={totals['skip']} miss={totals['missing']} err={totals['err']} | "
-                    f"{totals['bytes']/1e6:.1f} MB | {el:.1f}s",
-                    flush=True,
-                )
-
-    _write_manifest(out_root / "mrms_multisensor_01h", year, totals, err_lines)
-    return totals
-
-
-def _process_mrms_iem_day(day_iso: str, out_root_str: str) -> Dict:
-    """Worker-side IEM MTArchive GaugeCorr_QPE_01H day fetch + crop."""
-    day = dt.date.fromisoformat(day_iso)
-    ymd = day.strftime("%Y%m%d")
-    out_dir = Path(out_root_str) / "mrms_gaugecorr_01h" / f"{day:%Y}" / f"{day:%m}"
-    if out_dir.exists():
-        existing = list(out_dir.glob(f"*_{ymd}-*.grib2"))
-        if len(existing) >= 24 and all(p.stat().st_size > 128 for p in existing):
-            return {"day": day_iso, "ok": 0, "skip": len(existing), "missing": 0, "err": 0,
-                    "bytes": sum(p.stat().st_size for p in existing), "errors": []}
-
-    dir_url = f"{IEM_MRMS_BASE}/{day:%Y/%m/%d}/mrms/ncep/GaugeCorr_QPE_01H/"
-    code, raw_html, err = _http_get_bytes(dir_url)
-    if code == 404:
-        return {"day": day_iso, "ok": 0, "skip": 0, "missing": 1, "err": 0, "bytes": 0,
-                "errors": [f"404 dir {dir_url}"]}
-    if code != 200 or raw_html is None:
-        return {"day": day_iso, "ok": 0, "skip": 0, "missing": 0, "err": 1, "bytes": 0,
-                "errors": [f"{err} dir {dir_url}"]}
-
-    html = raw_html.decode("utf-8", errors="ignore")
-    fnames = sorted(set(re.findall(r'href="([^"]+\.grib2\.gz)"', html)))
-    if not fnames:
-        return {"day": day_iso, "ok": 0, "skip": 0, "missing": 1, "err": 0, "bytes": 0,
-                "errors": [f"no grib2.gz in {dir_url}"]}
-
-    by_hour: Dict[str, str] = {}
-    for fn in fnames:
-        m = re.search(r"_(\d{8})-(\d{2})\d{4}\.grib2\.gz$", fn)
-        if not m:
-            continue
-        hr = m.group(2)
-        if hr not in by_hour or fn.endswith(f"-{hr}0000.grib2.gz"):
-            by_hour[hr] = fn
-
-    stats = {"day": day_iso, "ok": 0, "skip": 0, "missing": 0, "err": 0, "bytes": 0, "errors": []}
-    for hr in sorted(by_hour.keys()):
-        fn = by_hour[hr]
-        out_p = out_dir / fn[:-3]  # strip .gz -> .grib2
-        url = dir_url + fn
-        st, _, nbytes, detail = _fetch_and_crop_one((url, str(out_p), True))
-        stats[st] += 1
-        stats["bytes"] += nbytes
-        if st in ("err", "missing"):
-            stats["errors"].append(detail)
-    return stats
-
-
-def _process_mrms_iem_year(year: int, start_date: dt.date, end_date: dt.date,
-                           out_root: Path, workers: int, iem_rps: float) -> Dict:
-    y_start = max(start_date, dt.date(year, 1, 1))
-    y_end = min(end_date, dt.date(year, 12, 31))
-    days = [d.isoformat() for d in _iter_dates(y_start, y_end)]
-    t0 = time.monotonic()
-    totals = {"ok": 0, "skip": 0, "missing": 0, "err": 0, "bytes": 0}
-    err_lines: List[str] = []
-
-    mgr = mp.Manager()
-    rate_lock = mgr.Lock()
-    next_ts = mgr.Value("d", 0.0)
-    min_interval = (1.0 / iem_rps) if iem_rps > 0 else 0.0
-
-    with ProcessPoolExecutor(
-        max_workers=workers,
-        initializer=_init_worker,
-        initargs=(LON_MIN, LON_MAX, LAT_MIN, LAT_MAX, rate_lock, next_ts, min_interval),
-    ) as ex:
-        futs = [ex.submit(_process_mrms_iem_day, d, str(out_root)) for d in days]
-        done_days = 0
-        for fut in as_completed(futs):
-            res = fut.result()
-            done_days += 1
-            for k in ("ok", "skip", "missing", "err", "bytes"):
-                totals[k] += res[k]
-            err_lines.extend(res["errors"])
-            if done_days % 15 == 0 or done_days == len(days):
-                el = time.monotonic() - t0
-                print(
-                    f"[mrms_gaugecorr_01h {year}] {done_days}/{len(days)} days | "
-                    f"ok={totals['ok']} skip={totals['skip']} miss={totals['missing']} err={totals['err']} | "
-                    f"{totals['bytes']/1e6:.1f} MB | {el:.1f}s",
-                    flush=True,
-                )
-
-    _write_manifest(out_root / "mrms_gaugecorr_01h", year, totals, err_lines)
-    return totals
-
-
-def _run_task_batch(dataset: str, year: int, tasks: List[Tuple[str, str, bool]],
-                    out_root: Path, workers: int, min_interval: float) -> Dict:
-    t0 = time.monotonic()
-    totals = {"ok": 0, "skip": 0, "missing": 0, "err": 0, "bytes": 0}
-    err_lines: List[str] = []
-
-    mgr = mp.Manager()
-    rate_lock = mgr.Lock()
-    next_ts = mgr.Value("d", 0.0)
-
-    with ProcessPoolExecutor(
-        max_workers=workers,
-        initializer=_init_worker,
-        initargs=(LON_MIN, LON_MAX, LAT_MIN, LAT_MAX, rate_lock, next_ts, min_interval),
-    ) as ex:
-        futs = [ex.submit(_fetch_and_crop_one, t) for t in tasks]
-        done = 0
-        for fut in as_completed(futs):
-            st, _, nbytes, detail = fut.result()
-            done += 1
-            totals[st] += 1
-            totals["bytes"] += nbytes
-            if st in ("err", "missing"):
-                err_lines.append(f"{st}: {detail}")
-            if done % 50 == 0 or done == len(tasks):
-                el = time.monotonic() - t0
-                print(
-                    f"[{dataset} {year}] {done}/{len(tasks)} | "
-                    f"ok={totals['ok']} skip={totals['skip']} miss={totals['missing']} err={totals['err']} | "
-                    f"{totals['bytes']/1e6:.1f} MB | {el:.1f}s",
-                    flush=True,
-                )
-
-    _write_manifest(out_root / dataset, year, totals, err_lines)
-    return totals
-
-
-def _write_manifest(ds_dir: Path, year: int, totals: Dict, err_lines: List[str]) -> None:
-    ds_dir.mkdir(parents=True, exist_ok=True)
-    rec = {
-        "year": year,
-        "timestamp_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "bbox": [LON_MIN, LAT_MIN, LON_MAX, LAT_MAX],
-        **totals,
-        "n_notes": len(err_lines),
-        "notes_sample": err_lines[:50],
+    selected_by_hour = select_one_mrms_key_per_hour(day_keys)
+    day_totals = {
+        FetchStatus.DOWNLOADED.value: 0,
+        FetchStatus.CACHED_SKIP.value: 0,
+        FetchStatus.MISSING_REMOTE.value: 0,
+        FetchStatus.FAILED.value: 0,
+        "bytes": 0,
+        "errors": [],
     }
-    (ds_dir / f"_manifest_{year:04d}.json").write_text(json.dumps(rec, indent=2) + "\n")
+    for hour_string in sorted(selected_by_hour.keys()):
+        object_key = selected_by_hour[hour_string]
+        grib_filename = object_key.rsplit("/", 1)[-1][:-GZIP_SUFFIX_CHARACTER_COUNT]
+        outcome = _ACTIVE_WORKER_RUNTIME.fetch_and_crop_task(
+            GribFetchTask(
+                source_url=f"{AWS_MRMS_BASE_URL}/{object_key}",
+                output_path=str(day_directory / grib_filename),
+                is_gzipped=True,
+            )
+        )
+        day_totals[outcome.status.value] += 1
+        day_totals["bytes"] += outcome.byte_count
+        if outcome.status in (FetchStatus.FAILED, FetchStatus.MISSING_REMOTE):
+            day_totals["errors"].append(outcome.detail_message)
+    return day_totals
+
+
+def _worker_process_mrms_iem_day(day_iso_string: str, output_root_string: str) -> Dict:
+    assert _ACTIVE_WORKER_RUNTIME is not None
+    target_date = datetime_module.date.fromisoformat(day_iso_string)
+    date_compact = target_date.strftime("%Y%m%d")
+    day_directory = Path(output_root_string) / MRMS_IEM_SUBDIRECTORY / f"{target_date:%Y}" / f"{target_date:%m}"
+
+    cached_summary = check_cached_complete_day(day_directory, date_compact)
+    if cached_summary is not None:
+        return cached_summary
+
+    directory_url = f"{IEM_MRMS_BASE_URL}/{target_date:%Y/%m/%d}/mrms/ncep/GaugeCorr_QPE_01H/"
+    status_code, html_bytes, error_detail = _ACTIVE_WORKER_RUNTIME.http_get_bytes(directory_url)
+    if status_code == HTTP_STATUS_NOT_FOUND:
+        return {
+            FetchStatus.DOWNLOADED.value: 0, FetchStatus.CACHED_SKIP.value: 0,
+            FetchStatus.MISSING_REMOTE.value: 1, FetchStatus.FAILED.value: 0,
+            "bytes": 0, "errors": [f"404 dir {directory_url}"],
+        }
+    if status_code != HTTP_STATUS_OK or html_bytes is None:
+        return {
+            FetchStatus.DOWNLOADED.value: 0, FetchStatus.CACHED_SKIP.value: 0,
+            FetchStatus.MISSING_REMOTE.value: 0, FetchStatus.FAILED.value: 1,
+            "bytes": 0, "errors": [f"{error_detail} dir {directory_url}"],
+        }
+
+    html_text = html_bytes.decode("utf-8", errors="ignore")
+    candidate_filenames = sorted(set(HTML_GRIB_GZ_HREF_REGEX.findall(html_text)))
+    if not candidate_filenames:
+        return {
+            FetchStatus.DOWNLOADED.value: 0, FetchStatus.CACHED_SKIP.value: 0,
+            FetchStatus.MISSING_REMOTE.value: 1, FetchStatus.FAILED.value: 0,
+            "bytes": 0, "errors": [f"no grib2.gz in {directory_url}"],
+        }
+
+    selected_by_hour = select_one_mrms_key_per_hour(candidate_filenames)
+    day_totals = {
+        FetchStatus.DOWNLOADED.value: 0,
+        FetchStatus.CACHED_SKIP.value: 0,
+        FetchStatus.MISSING_REMOTE.value: 0,
+        FetchStatus.FAILED.value: 0,
+        "bytes": 0,
+        "errors": [],
+    }
+    for hour_string in sorted(selected_by_hour.keys()):
+        gz_filename = selected_by_hour[hour_string]
+        grib_filename = gz_filename[:-GZIP_SUFFIX_CHARACTER_COUNT]
+        outcome = _ACTIVE_WORKER_RUNTIME.fetch_and_crop_task(
+            GribFetchTask(
+                source_url=directory_url + gz_filename,
+                output_path=str(day_directory / grib_filename),
+                is_gzipped=True,
+            )
+        )
+        day_totals[outcome.status.value] += 1
+        day_totals["bytes"] += outcome.byte_count
+        if outcome.status in (FetchStatus.FAILED, FetchStatus.MISSING_REMOTE):
+            day_totals["errors"].append(outcome.detail_message)
+    return day_totals
 
 
 # ---------------------------------------------------------------------------
-# Google Drive incremental yearly .tar.zst backup
+# Standardized `RadarDatasetClient` Base Class & Concrete Clients
 # ---------------------------------------------------------------------------
 
-def _run_gdrive(args: List[str], max_retries: int = 6) -> subprocess.CompletedProcess:
-    last_err = None
-    for attempt in range(max_retries):
-        res = subprocess.run(["gdrive", *args], capture_output=True, text=True)
-        if res.returncode == 0:
-            return res
-        last_err = f"rc={res.returncode} stderr={res.stderr.strip()!r}"
-        delay = min(45.0, 2.0 * (2 ** attempt))
-        print(f"[drive] retry {attempt+1}/{max_retries} in {delay:.0f}s after error: {last_err}", flush=True)
-        time.sleep(delay)
-    raise RuntimeError(f"gdrive {' '.join(args)} failed after {max_retries} retries: {last_err}")
+class RadarDatasetClient(abc.ABC):
+    """Standardized interface for yearly radar precipitation download clients."""
+
+    dataset_key: str
+    subdirectory_name: str
+    default_start_date: datetime_module.date
+    default_end_date: Optional[datetime_module.date] = None
+
+    def resolve_date_window(
+        self,
+        start_override: Optional[datetime_module.date],
+        end_date: datetime_module.date,
+    ) -> Tuple[datetime_module.date, datetime_module.date]:
+        effective_start = max(self.default_start_date, start_override) if start_override else self.default_start_date
+        effective_end = min(self.default_end_date, end_date) if self.default_end_date else end_date
+        return effective_start, effective_end
+
+    def write_year_manifest(
+        self,
+        output_root: Path,
+        calendar_year: int,
+        totals: Dict[str, int],
+        error_notes: List[str],
+    ) -> None:
+        dataset_directory = output_root / self.subdirectory_name
+        dataset_directory.mkdir(parents=True, exist_ok=True)
+        manifest_record = {
+            "year":          calendar_year,
+            "timestamp_utc": datetime_module.datetime.now(datetime_module.timezone.utc).isoformat(),
+            "bbox": [
+                BBOX_MIN_LONGITUDE_DEGREES,
+                BBOX_MIN_LATITUDE_DEGREES,
+                BBOX_MAX_LONGITUDE_DEGREES,
+                BBOX_MAX_LATITUDE_DEGREES,
+            ],
+            **totals,
+            "n_notes":      len(error_notes),
+            "notes_sample": error_notes[:MANIFEST_MAX_NOTE_SAMPLES],
+        }
+        manifest_path = dataset_directory / f"_manifest_{calendar_year:04d}.json"
+        manifest_path.write_text(
+            json.dumps(manifest_record, indent=MANIFEST_JSON_INDENT_SPACES) + "\n"
+        )
+
+    def _run_day_worker_pool(
+        self,
+        calendar_year: int,
+        start_date: datetime_module.date,
+        end_date: datetime_module.date,
+        output_root: Path,
+        worker_count: int,
+        day_worker_function: Callable[[str, str], Dict],
+        log_interval_days: int,
+        min_request_interval_seconds: float,
+    ) -> Dict[str, int]:
+        year_start = max(start_date, datetime_module.date(calendar_year, 1, 1))
+        year_end   = min(end_date, datetime_module.date(calendar_year, 12, 31))
+        day_iso_list = [day.isoformat() for day in iterate_inclusive_dates(year_start, year_end)]
+
+        batch_start_time = time.monotonic()
+        totals = {
+            FetchStatus.DOWNLOADED.value:     0,
+            FetchStatus.CACHED_SKIP.value:    0,
+            FetchStatus.MISSING_REMOTE.value: 0,
+            FetchStatus.FAILED.value:         0,
+            "bytes": 0,
+        }
+        error_notes: List[str] = []
+
+        # Create cross-process rate limiter only when throttling is requested
+        rate_lock = None
+        next_allowed_timestamp = None
+        if min_request_interval_seconds > 0.0:
+            manager = multiprocessing_module.Manager()
+            rate_lock = manager.Lock()
+            next_allowed_timestamp = manager.Value("d", 0.0)
+
+        with ProcessPoolExecutor(
+            max_workers=worker_count,
+            initializer=_initialize_worker_process,
+            initargs=(
+                BBOX_MIN_LONGITUDE_DEGREES,
+                BBOX_MAX_LONGITUDE_DEGREES,
+                BBOX_MIN_LATITUDE_DEGREES,
+                BBOX_MAX_LATITUDE_DEGREES,
+                rate_lock,
+                next_allowed_timestamp,
+                min_request_interval_seconds,
+            ),
+        ) as executor:
+            futures = [
+                executor.submit(day_worker_function, day_iso, str(output_root))
+                for day_iso in day_iso_list
+            ]
+            completed_days = 0
+            for completed_future in as_completed(futures):
+                day_result = completed_future.result()
+                completed_days += 1
+                for counter_key in (
+                    FetchStatus.DOWNLOADED.value,
+                    FetchStatus.CACHED_SKIP.value,
+                    FetchStatus.MISSING_REMOTE.value,
+                    FetchStatus.FAILED.value,
+                    "bytes",
+                ):
+                    totals[counter_key] += day_result[counter_key]
+                error_notes.extend(day_result["errors"])
+
+                if completed_days % log_interval_days == 0 or completed_days == len(day_iso_list):
+                    elapsed_seconds = time.monotonic() - batch_start_time
+                    print(
+                        f"[{self.subdirectory_name} {calendar_year}] {completed_days}/{len(day_iso_list)} days | "
+                        f"ok={totals['ok']} skip={totals['skip']} miss={totals['missing']} err={totals['err']} | "
+                        f"{totals['bytes'] / BYTES_PER_MEGABYTE:.1f} MB | {elapsed_seconds:.1f}s",
+                        flush=True,
+                    )
+
+        self.write_year_manifest(output_root, calendar_year, totals, error_notes)
+        return totals
+
+    @abc.abstractmethod
+    def process_year(
+        self,
+        calendar_year: int,
+        start_date: datetime_module.date,
+        end_date: datetime_module.date,
+        output_root: Path,
+        aws_worker_count: int,
+        iem_worker_count: int,
+        iem_requests_per_second: float,
+    ) -> Dict[str, int]:
+        """Download and crop one calendar year of radar precipitation files."""
 
 
-def _gdrive_ensure_subfolder(parent_id: str, name: str) -> str:
-    res = _run_gdrive(["readonly", "ls", parent_id, "--max", "0", "--json"])
-    items = json.loads(res.stdout) if res.stdout.strip() else []
-    if isinstance(items, dict):
-        items = items.get("files", items.get("items", []))
-    for it in items:
-        if it.get("name") == name and "folder" in str(it.get("mimeType", "")):
-            return it["id"]
-    mk = _run_gdrive(["mutate", "mkdir", name, "--parent", parent_id, "--json"])
-    txt = mk.stdout.strip()
-    if txt.startswith("{"):
-        return json.loads(txt)["id"]
-    m = re.search(r"ID:\s*([A-Za-z0-9_-]+)", txt)
-    if m:
-        return m.group(1)
-    raise RuntimeError(f"Could not parse Drive folder ID from: {txt}")
+class StageFourIemClient(RadarDatasetClient):
+    """NCEP Stage IV 24h precipitation archive via Iowa Environmental Mesonet."""
+
+    dataset_key        = "stage4"
+    subdirectory_name  = STAGE_FOUR_SUBDIRECTORY
+    default_start_date = STAGE_FOUR_START_DATE
+
+    def process_year(
+        self,
+        calendar_year: int,
+        start_date: datetime_module.date,
+        end_date: datetime_module.date,
+        output_root: Path,
+        aws_worker_count: int,
+        iem_worker_count: int,
+        iem_requests_per_second: float,
+    ) -> Dict[str, int]:
+        year_start = max(start_date, datetime_module.date(calendar_year, 1, 1))
+        year_end   = min(end_date, datetime_module.date(calendar_year, 12, 31))
+
+        # Build one daily 12Z 24h Stage IV task per calendar day
+        fetch_tasks: List[GribFetchTask] = []
+        for target_date in iterate_inclusive_dates(year_start, year_end):
+            date_compact = target_date.strftime("%Y%m%d")
+            source_url = (
+                f"{IEM_STAGE_FOUR_BASE_URL}/{target_date:%Y/%m/%d}/stage4/"
+                f"ST4.{date_compact}12.24h.grib"
+            )
+            output_path = (
+                output_root / self.subdirectory_name / f"{calendar_year:04d}" / f"ST4.{date_compact}12.24h.grib"
+            )
+            fetch_tasks.append(GribFetchTask(source_url=source_url, output_path=str(output_path), is_gzipped=False))
+
+        min_interval = (1.0 / iem_requests_per_second) if iem_requests_per_second > 0.0 else 0.0
+        batch_start_time = time.monotonic()
+        totals = {
+            FetchStatus.DOWNLOADED.value:     0,
+            FetchStatus.CACHED_SKIP.value:    0,
+            FetchStatus.MISSING_REMOTE.value: 0,
+            FetchStatus.FAILED.value:         0,
+            "bytes": 0,
+        }
+        error_notes: List[str] = []
+
+        manager = multiprocessing_module.Manager()
+        rate_lock = manager.Lock()
+        next_allowed_timestamp = manager.Value("d", 0.0)
+
+        with ProcessPoolExecutor(
+            max_workers=iem_worker_count,
+            initializer=_initialize_worker_process,
+            initargs=(
+                BBOX_MIN_LONGITUDE_DEGREES,
+                BBOX_MAX_LONGITUDE_DEGREES,
+                BBOX_MIN_LATITUDE_DEGREES,
+                BBOX_MAX_LATITUDE_DEGREES,
+                rate_lock,
+                next_allowed_timestamp,
+                min_interval,
+            ),
+        ) as executor:
+            futures = [executor.submit(_worker_fetch_single_file, task) for task in fetch_tasks]
+            completed_count = 0
+            for completed_future in as_completed(futures):
+                outcome = completed_future.result()
+                completed_count += 1
+                totals[outcome.status.value] += 1
+                totals["bytes"] += outcome.byte_count
+                if outcome.status in (FetchStatus.FAILED, FetchStatus.MISSING_REMOTE):
+                    error_notes.append(f"{outcome.status.value}: {outcome.detail_message}")
+                if completed_count % STAGE_FOUR_LOG_INTERVAL_FILES == 0 or completed_count == len(fetch_tasks):
+                    elapsed_seconds = time.monotonic() - batch_start_time
+                    print(
+                        f"[{self.subdirectory_name} {calendar_year}] {completed_count}/{len(fetch_tasks)} | "
+                        f"ok={totals['ok']} skip={totals['skip']} miss={totals['missing']} err={totals['err']} | "
+                        f"{totals['bytes'] / BYTES_PER_MEGABYTE:.1f} MB | {elapsed_seconds:.1f}s",
+                        flush=True,
+                    )
+
+        self.write_year_manifest(output_root, calendar_year, totals, error_notes)
+        return totals
 
 
-def _gdrive_existing_files(folder_id: str) -> Dict[str, Tuple[str, int]]:
-    res = _run_gdrive(["readonly", "ls", folder_id, "--max", "0", "--json"])
-    items = json.loads(res.stdout) if res.stdout.strip() else []
-    if isinstance(items, dict):
-        items = items.get("files", items.get("items", []))
-    out: Dict[str, Tuple[str, int]] = {}
-    for it in items:
-        nm = it.get("name")
-        fid = it.get("id")
-        sz = it.get("size")
-        if nm and fid:
-            out[nm] = (str(fid), int(sz) if sz is not None else -1)
-    return out
+class MrmsAwsClient(RadarDatasetClient):
+    """NOAA MRMS MultiSensor_QPE_01H_Pass2 hourly archive via AWS S3."""
+
+    dataset_key        = "mrms_s3"
+    subdirectory_name  = MRMS_AWS_SUBDIRECTORY
+    default_start_date = MRMS_AWS_START_DATE
+
+    def process_year(
+        self,
+        calendar_year: int,
+        start_date: datetime_module.date,
+        end_date: datetime_module.date,
+        output_root: Path,
+        aws_worker_count: int,
+        iem_worker_count: int,
+        iem_requests_per_second: float,
+    ) -> Dict[str, int]:
+        return self._run_day_worker_pool(
+            calendar_year=calendar_year,
+            start_date=start_date,
+            end_date=end_date,
+            output_root=output_root,
+            worker_count=aws_worker_count,
+            day_worker_function=_worker_process_mrms_aws_day,
+            log_interval_days=MRMS_AWS_LOG_INTERVAL_DAYS,
+            min_request_interval_seconds=0.0,
+        )
 
 
-def backup_year_to_drive(ds_name: str, year: int, out_root: Path,
-                         drive_folder_id: str, force: bool = False) -> None:
-    year_dir = out_root / ds_name / f"{year:04d}"
-    if not year_dir.exists():
-        print(f"[drive] skip {ds_name}/{year}: directory missing", flush=True)
-        return
-    n_files = sum(1 for p in year_dir.rglob("*") if p.is_file() and not p.name.startswith("."))
-    if n_files == 0:
-        print(f"[drive] skip {ds_name}/{year}: 0 files", flush=True)
-        return
+class MrmsIemClient(RadarDatasetClient):
+    """NOAA MRMS GaugeCorr_QPE_01H historical archive via IEM MTArchive."""
 
-    archive_name = f"open-ppr-tile_{ds_name}_{year:04d}.tar.zst"
-    existing = _gdrive_existing_files(drive_folder_id)
-    prev = existing.get(archive_name)
-    if not force and prev is not None and prev[1] > 0:
-        print(f"[drive] already backed up {archive_name} ({prev[1]/1e6:.1f} MB)", flush=True)
-        return
+    dataset_key        = "mrms_iem"
+    subdirectory_name  = MRMS_IEM_SUBDIRECTORY
+    default_start_date = MRMS_IEM_START_DATE
+    default_end_date   = MRMS_IEM_END_DATE
 
-    with tempfile.TemporaryDirectory(prefix="radar_zst_") as tmpdir:
-        tar_path = Path(tmpdir) / archive_name
-        t0 = time.monotonic()
-        # Stream tar -> zstd -T0 -3 (fast multi-threaded compression)
-        cmd = f"tar -C {shlex.quote(str(out_root / ds_name))} -cf - {year:04d} | zstd -T0 -3 -q -o {shlex.quote(str(tar_path))}"
-        subprocess.run(["bash", "-lc", cmd], check=True)
-        sz = tar_path.stat().st_size
+    def process_year(
+        self,
+        calendar_year: int,
+        start_date: datetime_module.date,
+        end_date: datetime_module.date,
+        output_root: Path,
+        aws_worker_count: int,
+        iem_worker_count: int,
+        iem_requests_per_second: float,
+    ) -> Dict[str, int]:
+        min_interval = (1.0 / iem_requests_per_second) if iem_requests_per_second > 0.0 else 0.0
+        return self._run_day_worker_pool(
+            calendar_year=calendar_year,
+            start_date=start_date,
+            end_date=end_date,
+            output_root=output_root,
+            worker_count=iem_worker_count,
+            day_worker_function=_worker_process_mrms_iem_day,
+            log_interval_days=MRMS_IEM_LOG_INTERVAL_DAYS,
+            min_request_interval_seconds=min_interval,
+        )
+
+
+RADAR_CLIENT_REGISTRY: Dict[str, RadarDatasetClient] = {
+    StageFourIemClient.dataset_key: StageFourIemClient(),
+    MrmsAwsClient.dataset_key:      MrmsAwsClient(),
+    MrmsIemClient.dataset_key:      MrmsIemClient(),
+}
+
+
+# ---------------------------------------------------------------------------
+# Google Drive Incremental Yearly .tar.zst Backup Client
+# ---------------------------------------------------------------------------
+
+def run_gdrive_cli(
+    cli_arguments: List[str], max_retries: int = GDRIVE_CLI_MAX_RETRIES
+) -> subprocess.CompletedProcess:
+    last_error_detail = ""
+    for attempt_index in range(max_retries):
+        process_result = subprocess.run(["gdrive", *cli_arguments], capture_output=True, text=True)
+        if process_result.returncode == 0:
+            return process_result
+        last_error_detail = f"rc={process_result.returncode} stderr={process_result.stderr.strip()!r}"
+        delay_seconds = min(GDRIVE_RETRY_BACKOFF_CAP_SEC, GDRIVE_RETRY_BACKOFF_BASE_SEC * (2 ** attempt_index))
         print(
-            f"[drive] archived {archive_name} ({n_files} files -> {sz/1e6:.1f} MB in {time.monotonic()-t0:.1f}s); uploading...",
+            f"[drive] retry {attempt_index + 1}/{max_retries} in {delay_seconds:.0f}s after error: {last_error_detail}",
             flush=True,
         )
-        t1 = time.monotonic()
-        if prev is not None:
-            _run_gdrive(["mutate", "update", prev[0], str(tar_path)])
+        time.sleep(delay_seconds)
+    raise RuntimeError(f"gdrive {' '.join(cli_arguments)} failed after {max_retries} retries: {last_error_detail}")
+
+
+def ensure_gdrive_subfolder(parent_folder_id: str, subfolder_name: str) -> str:
+    list_result = run_gdrive_cli(["readonly", "ls", parent_folder_id, "--max", "0", "--json"])
+    parsed_items = json.loads(list_result.stdout) if list_result.stdout.strip() else []
+    if isinstance(parsed_items, dict):
+        parsed_items = parsed_items.get("files", parsed_items.get("items", []))
+    for drive_entry in parsed_items:
+        if drive_entry.get("name") == subfolder_name and "folder" in str(drive_entry.get("mimeType", "")):
+            return drive_entry["id"]
+
+    mkdir_result = run_gdrive_cli(["mutate", "mkdir", subfolder_name, "--parent", parent_folder_id, "--json"])
+    stdout_text = mkdir_result.stdout.strip()
+    if stdout_text.startswith("{"):
+        return json.loads(stdout_text)["id"]
+    id_match = GDRIVE_FOLDER_ID_REGEX.search(stdout_text)
+    if id_match:
+        return id_match.group(1)
+    raise RuntimeError(f"Could not parse Drive folder ID from: {stdout_text}")
+
+
+def list_gdrive_folder_files(folder_id: str) -> Dict[str, Tuple[str, int]]:
+    list_result = run_gdrive_cli(["readonly", "ls", folder_id, "--max", "0", "--json"])
+    parsed_items = json.loads(list_result.stdout) if list_result.stdout.strip() else []
+    if isinstance(parsed_items, dict):
+        parsed_items = parsed_items.get("files", parsed_items.get("items", []))
+    files_by_name: Dict[str, Tuple[str, int]] = {}
+    for drive_entry in parsed_items:
+        entry_name = drive_entry.get("name")
+        entry_id   = drive_entry.get("id")
+        entry_size = drive_entry.get("size")
+        if entry_name and entry_id:
+            files_by_name[entry_name] = (
+                str(entry_id),
+                int(entry_size) if entry_size is not None else UNKNOWN_REMOTE_FILE_SIZE,
+            )
+    return files_by_name
+
+
+def backup_year_to_drive(
+    dataset_subdirectory: str,
+    calendar_year: int,
+    output_root: Path,
+    drive_folder_id: str,
+    force_upload: bool = False,
+) -> None:
+    year_directory = output_root / dataset_subdirectory / f"{calendar_year:04d}"
+    if not year_directory.exists():
+        print(f"[drive] skip {dataset_subdirectory}/{calendar_year}: directory missing", flush=True)
+        return
+    file_count = sum(
+        1 for entry in year_directory.rglob("*") if entry.is_file() and not entry.name.startswith(".")
+    )
+    if file_count == 0:
+        print(f"[drive] skip {dataset_subdirectory}/{calendar_year}: 0 files", flush=True)
+        return
+
+    archive_filename = f"open-ppr-tile_{dataset_subdirectory}_{calendar_year:04d}.tar.zst"
+    remote_files = list_gdrive_folder_files(drive_folder_id)
+    existing_remote = remote_files.get(archive_filename)
+    if not force_upload and existing_remote is not None and existing_remote[1] > 0:
+        print(
+            f"[drive] already backed up {archive_filename} ({existing_remote[1] / BYTES_PER_MEGABYTE:.1f} MB)",
+            flush=True,
+        )
+        return
+
+    # Compress the finished year directory to a temporary .tar.zst and verify upload size
+    with tempfile.TemporaryDirectory(prefix="radar_zst_") as temporary_dir:
+        archive_path = Path(temporary_dir) / archive_filename
+        compress_start_time = time.monotonic()
+        tar_command = (
+            f"tar -C {shlex.quote(str(output_root / dataset_subdirectory))} -cf - {calendar_year:04d} "
+            f"| zstd -T0 -{ZSTD_COMPRESSION_LEVEL} -q -o {shlex.quote(str(archive_path))}"
+        )
+        subprocess.run(["bash", "-lc", tar_command], check=True)
+        local_archive_bytes = archive_path.stat().st_size
+        print(
+            f"[drive] archived {archive_filename} ({file_count} files -> "
+            f"{local_archive_bytes / BYTES_PER_MEGABYTE:.1f} MB in {time.monotonic() - compress_start_time:.1f}s); uploading...",
+            flush=True,
+        )
+
+        upload_start_time = time.monotonic()
+        if existing_remote is not None:
+            run_gdrive_cli(["mutate", "update", existing_remote[0], str(archive_path)])
         else:
-            _run_gdrive(["mutate", "upload", str(tar_path), "--parent", drive_folder_id])
-        # Verify upload size on Drive
-        post = _gdrive_existing_files(drive_folder_id)
-        remote_sz = post[archive_name][1] if archive_name in post else None
-        if remote_sz != sz:
+            run_gdrive_cli(["mutate", "upload", str(archive_path), "--parent", drive_folder_id])
+
+        verified_files = list_gdrive_folder_files(drive_folder_id)
+        remote_archive_bytes = verified_files[archive_filename][1] if archive_filename in verified_files else None
+        if remote_archive_bytes != local_archive_bytes:
             raise RuntimeError(
-                f"Drive verification mismatch for {archive_name}: local={sz}, remote={remote_sz}"
+                f"Drive verification mismatch for {archive_filename}: "
+                f"local={local_archive_bytes}, remote={remote_archive_bytes}"
             )
         print(
-            f"[drive] verified {archive_name} ({sz/1e6:.1f} MB) in {time.monotonic()-t1:.1f}s",
+            f"[drive] verified {archive_filename} ({local_archive_bytes / BYTES_PER_MEGABYTE:.1f} MB) "
+            f"in {time.monotonic() - upload_start_time:.1f}s",
             flush=True,
         )
 
@@ -876,77 +1328,91 @@ def backup_year_to_drive(ds_name: str, year: int, out_root: Path,
 # CLI Entrypoint
 # ---------------------------------------------------------------------------
 
-def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Streaming NOAA Stage IV + MRMS cropped GRIB fetcher")
-    p.add_argument(
+def parse_cli_arguments() -> argparse.Namespace:
+    dataset_choices = list(RADAR_CLIENT_REGISTRY.keys())
+    argument_parser = argparse.ArgumentParser(
+        description="Streaming NOAA Stage IV + MRMS cropped GRIB precipitation client"
+    )
+    argument_parser.add_argument(
         "--datasets",
         nargs="+",
-        choices=["stage4", "mrms_s3", "mrms_iem"],
-        default=["stage4", "mrms_s3", "mrms_iem"],
+        choices=dataset_choices,
+        default=dataset_choices,
         help="Datasets to fetch (default: all three)",
     )
-    p.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
-    p.add_argument("--start-year", type=int, default=None, help="Optional override start year")
-    p.add_argument("--start-date", type=str, default=None, help="Optional override start date YYYY-MM-DD")
-    p.add_argument("--end-date", type=str, default=DEFAULT_END_DATE.isoformat(), help="Inclusive end date YYYY-MM-DD")
-    p.add_argument("--workers", type=int, default=6, help="Worker processes for S3 (IEM capped at --iem-workers)")
-    p.add_argument("--iem-workers", type=int, default=2, help="Worker processes for IEM endpoints (respects 429 limits)")
-    p.add_argument("--iem-rps", type=float, default=2.5, help="Max requests/sec across IEM workers")
-    p.add_argument("--backup-drive", action="store_true", help="Archive each finished year (.tar.zst) to Google Drive")
-    p.add_argument("--backup-only", action="store_true", help="Skip downloading; only archive/upload completed years")
-    p.add_argument("--force-backup", action="store_true", help="Re-upload yearly archives even if present on Drive")
-    p.add_argument("--drive-parent-id", type=str, default=DEFAULT_GDRIVE_PARENT_ID)
-    p.add_argument("--drive-subfolder", type=str, default=DEFAULT_GDRIVE_SUBFOLDER)
-    return p.parse_args()
+    argument_parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUTPUT_DIRECTORY)
+    argument_parser.add_argument("--start-year", type=int, default=None, help="Optional override start year")
+    argument_parser.add_argument("--start-date", type=str, default=None, help="Optional override start date YYYY-MM-DD")
+    argument_parser.add_argument(
+        "--end-date", type=str, default=DEFAULT_END_DATE.isoformat(), help="Inclusive end date YYYY-MM-DD"
+    )
+    argument_parser.add_argument(
+        "--workers", type=int, default=DEFAULT_AWS_WORKER_COUNT,
+        help="Worker processes for S3 (IEM capped at --iem-workers)",
+    )
+    argument_parser.add_argument(
+        "--iem-workers", type=int, default=DEFAULT_IEM_WORKER_COUNT,
+        help="Worker processes for IEM endpoints (respects 429 limits)",
+    )
+    argument_parser.add_argument(
+        "--iem-rps", type=float, default=DEFAULT_IEM_REQUESTS_PER_SEC,
+        help="Max requests/sec across IEM workers",
+    )
+    argument_parser.add_argument(
+        "--backup-drive", action="store_true", help="Archive each finished year (.tar.zst) to Google Drive"
+    )
+    argument_parser.add_argument(
+        "--backup-only", action="store_true", help="Skip downloading; only archive/upload completed years"
+    )
+    argument_parser.add_argument(
+        "--force-backup", action="store_true", help="Re-upload yearly archives even if present on Drive"
+    )
+    argument_parser.add_argument("--drive-parent-id", type=str, default=DEFAULT_GDRIVE_PARENT_ID)
+    argument_parser.add_argument("--drive-subfolder", type=str, default=DEFAULT_GDRIVE_SUBFOLDER)
+    return argument_parser.parse_args()
 
 
 def main() -> int:
-    args = parse_args()
-    end_date = dt.date.fromisoformat(args.end_date)
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+    cli_args = parse_cli_arguments()
+    end_date = datetime_module.date.fromisoformat(cli_args.end_date)
+    cli_args.out_dir.mkdir(parents=True, exist_ok=True)
 
-    drive_folder_id = None
-    if args.backup_drive or args.backup_only:
-        drive_folder_id = _gdrive_ensure_subfolder(args.drive_parent_id, args.drive_subfolder)
-        print(f"[drive] Target Drive folder '{args.drive_subfolder}' ID = {drive_folder_id}", flush=True)
+    drive_folder_id: Optional[str] = None
+    if cli_args.backup_drive or cli_args.backup_only:
+        drive_folder_id = ensure_gdrive_subfolder(cli_args.drive_parent_id, cli_args.drive_subfolder)
+        print(f"[drive] Target Drive folder '{cli_args.drive_subfolder}' ID = {drive_folder_id}", flush=True)
 
-    start_override = dt.date.fromisoformat(args.start_date) if args.start_date else (
-        dt.date(args.start_year, 1, 1) if args.start_year else None
+    start_override = (
+        datetime_module.date.fromisoformat(cli_args.start_date)
+        if cli_args.start_date
+        else (datetime_module.date(cli_args.start_year, 1, 1) if cli_args.start_year else None)
     )
 
-    for ds in args.datasets:
-        if ds == "stage4":
-            d_start = max(STAGE4_START, start_override) if start_override else STAGE4_START
-            d_end = end_date
-            ds_dir_name = "stage4_24h"
-            years = list(range(d_start.year, d_end.year + 1))
-            for yr in years:
-                if not args.backup_only:
-                    _process_stage4_year(yr, d_start, d_end, args.out_dir, args.iem_workers, args.iem_rps)
-                if drive_folder_id:
-                    backup_year_to_drive(ds_dir_name, yr, args.out_dir, drive_folder_id, force=args.force_backup)
+    # Dispatch uniformly across registered RadarDatasetClient instances
+    for dataset_key in cli_args.datasets:
+        dataset_client = RADAR_CLIENT_REGISTRY[dataset_key]
+        dataset_start_date, dataset_end_date = dataset_client.resolve_date_window(start_override, end_date)
+        target_years = list(range(dataset_start_date.year, dataset_end_date.year + 1))
 
-        elif ds == "mrms_s3":
-            d_start = max(MRMS_S3_START, start_override) if start_override else MRMS_S3_START
-            d_end = end_date
-            ds_dir_name = "mrms_multisensor_01h"
-            years = list(range(d_start.year, d_end.year + 1))
-            for yr in years:
-                if not args.backup_only:
-                    _process_mrms_s3_year(yr, d_start, d_end, args.out_dir, args.workers)
-                if drive_folder_id:
-                    backup_year_to_drive(ds_dir_name, yr, args.out_dir, drive_folder_id, force=args.force_backup)
-
-        elif ds == "mrms_iem":
-            d_start = max(MRMS_IEM_START, start_override) if start_override else MRMS_IEM_START
-            d_end = min(MRMS_IEM_END, end_date)
-            ds_dir_name = "mrms_gaugecorr_01h"
-            years = list(range(d_start.year, d_end.year + 1))
-            for yr in years:
-                if not args.backup_only:
-                    _process_mrms_iem_year(yr, d_start, d_end, args.out_dir, args.iem_workers, args.iem_rps)
-                if drive_folder_id:
-                    backup_year_to_drive(ds_dir_name, yr, args.out_dir, drive_folder_id, force=args.force_backup)
+        for calendar_year in target_years:
+            if not cli_args.backup_only:
+                dataset_client.process_year(
+                    calendar_year=calendar_year,
+                    start_date=dataset_start_date,
+                    end_date=dataset_end_date,
+                    output_root=cli_args.out_dir,
+                    aws_worker_count=cli_args.workers,
+                    iem_worker_count=cli_args.iem_workers,
+                    iem_requests_per_second=cli_args.iem_rps,
+                )
+            if drive_folder_id:
+                backup_year_to_drive(
+                    dataset_subdirectory=dataset_client.subdirectory_name,
+                    calendar_year=calendar_year,
+                    output_root=cli_args.out_dir,
+                    drive_folder_id=drive_folder_id,
+                    force_upload=cli_args.force_backup,
+                )
 
     print("ALL DONE.", flush=True)
     return 0
