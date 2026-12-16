@@ -1,17 +1,20 @@
 # R interface to the compiled C 2-layer water-balance + Hooghoudt model
-# (`src/c/hydrology/water_balance_r.so`).
+# (`src/bindings/water_balance_r.so`).
 
 .WB_ENV <- new.env(parent = emptyenv())
 .WB_ENV$loaded <- FALSE
 .WB_ENV$enums  <- NULL
 
 # Build (if needed) and load the compiled C shared library
-load_water_balance_lib <- function(lib_dir = "src/c/hydrology", rebuild = FALSE) {
-    so_path <- file.path(lib_dir, "water_balance_r.so")
-    src_files <- file.path(lib_dir, c(
-        "water_balance_r.c", "water_balance.c", "crop_et.c",
-        "water_balance.h", "crop_et.h", "constants.h"
-    ))
+load_water_balance_lib <- function(lib_dir = "src/c/hydrology", bindings_dir = "src/bindings", rebuild = FALSE) {
+    so_path <- file.path(bindings_dir, "water_balance_r.so")
+    src_files <- c(
+        file.path(bindings_dir, "water_balance_r.c"),
+        file.path(lib_dir, c(
+            "water_balance.c", "crop_et.c",
+            "water_balance.h", "crop_et.h", "constants.h"
+        ))
+    )
     src_files <- src_files[file.exists(src_files)]
 
     needs_build <- isTRUE(rebuild) || !file.exists(so_path) ||

@@ -1,11 +1,12 @@
 CC := gcc
 CFLAGS := -Wall -Wextra -std=c11 -O2
 
-# Automatically find all CLI .c files (exclude R shared-library bridge *_r.c)
-SRCS := $(filter-out %_r.c, $(wildcard *.c))
+# Automatically find all CLI .c files
+SRCS := $(wildcard *.c)
 OBJS := $(SRCS:.c=.o)
-RLIB := water_balance_r.so
-RLIB_SRCS := water_balance_r.c water_balance.c crop_et.c
+BINDINGS_DIR := ../../bindings
+RLIB := $(BINDINGS_DIR)/water_balance_r.so
+RLIB_SRCS := $(BINDINGS_DIR)/water_balance_r.c water_balance.c crop_et.c
 R_CPPFLAGS := $(shell R CMD config --cppflags)
 R_LDFLAGS  := $(shell R CMD config --ldflags)
 DEBUG_CFLAGS := -Wall -Wextra -std=c11 -g -O0
@@ -43,7 +44,7 @@ all: $(TARGET) $(RLIB)
 rlib: $(RLIB)
 
 $(RLIB): $(RLIB_SRCS) water_balance.h crop_et.h constants.h
-	PKG_CFLAGS="$(CFLAGS)" R CMD SHLIB -o $@ $(RLIB_SRCS)
+	PKG_CPPFLAGS="-I." PKG_CFLAGS="$(CFLAGS)" R CMD SHLIB -o $@ $(RLIB_SRCS)
 
 debug:
 	$(foreach f,$(SRCS),$(CC) $(DEBUG_CFLAGS) -c $(f) -o $(f:.c=.debug.o) &&) true
@@ -54,7 +55,7 @@ endif
 	$(RM) $(SRCS:.c=.debug.o)
 
 debug-rlib:
-	$(foreach f,$(RLIB_SRCS),$(CC) $(DEBUG_CFLAGS) -fPIC $(R_CPPFLAGS) -c $(f) -o $(f:.c=.rdebug.o) &&) true
+	$(foreach f,$(RLIB_SRCS),$(CC) $(DEBUG_CFLAGS) -I. -fPIC $(R_CPPFLAGS) -c $(f) -o $(f:.c=.rdebug.o) &&) true
 	$(CC) $(DEBUG_CFLAGS) -fPIC $(RLIB_DEBUG_FLAGS) -o $(RLIB) $(RLIB_SRCS:.c=.rdebug.o) $(R_LDFLAGS)
 ifeq ($(UNAME_S),Darwin)
 	dsymutil $(RLIB)
@@ -68,5 +69,5 @@ $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 clean:
-	$(RM) $(CLEAN_OBJS) $(TARGET) $(RLIB) water_balance_r.o *.debug.o *.rdebug.o
+	$(RM) $(CLEAN_OBJS) $(TARGET) $(RLIB) $(BINDINGS_DIR)/water_balance_r.o *.debug.o *.rdebug.o $(BINDINGS_DIR)/*.rdebug.o
 	rm -rf $(TARGET).dSYM $(RLIB).dSYM

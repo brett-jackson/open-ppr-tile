@@ -1,8 +1,8 @@
 source("src/grib_precip.R")
-source("src/usda_cdl.R")
-source("src/gnatsgo_nrcs.R")
-source("src/daymet.R")
-source("src/terrain_3dep.R")
+source("src/clients/usda_cdl.R")
+source("src/clients/gnatsgo_nrcs.R")
+source("src/clients/daymet.R")
+source("src/clients/terrain_3dep.R")
 library(parallel)
 
 # Check available cache/files

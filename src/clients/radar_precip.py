@@ -24,10 +24,10 @@ Dependencies:
   - zstd & gdrive CLI (only for --backup-drive)
 
 Usage examples:
-  python src/radar_precip.py --datasets stage4 --workers 3 --backup-drive
-  python src/radar_precip.py --datasets mrms_s3 --workers 8 --backup-drive
-  python src/radar_precip.py --datasets mrms_iem --workers 2 --iem-rps 2.5 --backup-drive
-  python src/radar_precip.py --datasets stage4 mrms_s3 mrms_iem --backup-drive
+  python src/clients/radar_precip.py --datasets stage4 --workers 3 --backup-drive
+  python src/clients/radar_precip.py --datasets mrms_s3 --workers 8 --backup-drive
+  python src/clients/radar_precip.py --datasets mrms_iem --workers 2 --iem-rps 2.5 --backup-drive
+  python src/clients/radar_precip.py --datasets stage4 mrms_s3 mrms_iem --backup-drive
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ LON_MAX = -87.0
 LAT_MIN = 37.5
 LAT_MAX = 52.0
 
-DEFAULT_OUT_DIR = Path(__file__).resolve().parents[1] / "data" / "radar_precip"
+DEFAULT_OUT_DIR = Path(__file__).resolve().parents[2] / "data" / "radar_precip"
 DEFAULT_END_DATE = dt.date(2026, 12, 1)
 
 STAGE4_START = dt.date(2002, 1, 1)

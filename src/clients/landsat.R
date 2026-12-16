@@ -35,9 +35,9 @@ if (!exists("PPR_UTILS_LOADED", mode = "logical")) {
     for (.fr in rev(sys.frames())) {
         if (!is.null(.fr$ofile)) { .ofile <- .fr$ofile; break }
     }
-    .utils_candidates <- c(if (!is.null(.ofile)) file.path(dirname(.ofile), "utils.R"), "src/utils.R", "utils.R")
+    .utils_candidates <- c(if (!is.null(.ofile)) file.path(dirname(.ofile), "utils.R"), "src/clients/utils.R", "utils.R")
     .utils_hit <- .utils_candidates[nzchar(.utils_candidates) & file.exists(.utils_candidates)][1]
-    if (is.na(.utils_hit)) stop("Could not locate 'src/utils.R'; run from repository root or source 'src/utils.R' first.")
+    if (is.na(.utils_hit)) stop("Could not locate 'src/clients/utils.R'; run from repository root or source 'src/clients/utils.R' first.")
     source(.utils_hit)
     rm(.ofile, .fr, .utils_candidates, .utils_hit)
 }
