@@ -52,35 +52,39 @@ DAYMET_MIN_PRECIPITATION_MM      <- 0.0
 DAYMET_DAY_OF_YEAR_INDEX_OFFSET  <- 1L
 
 # Build the Parquet cache path for a single county GEOID and year range
-daymet_cache_path <- function(cache_dir, county_geoid, years = DAYMET_YEARS_DEFAULT) {
+daymet_cache_path <- function(cache_directory, county_geoid, years = DAYMET_YEARS_DEFAULT) {
     file.path(
-        cache_dir,
+        cache_directory,
         sprintf("%s_%d_%d.parquet", county_geoid, min(years), max(years))
     )
 }
 
 # Construct a standardized `data_client` instance for Daymet v4 daily weather
 create_daymet_client <- function(
-    cache_dir = DAYMET_DEFAULT_CACHE_DIRECTORY,
+    cache_directory = DAYMET_DEFAULT_CACHE_DIRECTORY,
     years = DAYMET_YEARS_DEFAULT
 ) {
     create_data_client(
         client_name          = DAYMET_CLIENT_NAME,
-        cache_directory      = cache_dir,
+        cache_directory      = cache_directory,
         cache_paths_function = function(directory_path, county_geoid) {
             daymet_cache_path(directory_path, county_geoid, years = years)
         },
-        fetch_function       = function(geom_df, force_refresh = FALSE, verbose = TRUE) {
+        fetch_function       = function(geometry_table, force_refresh = FALSE, verbose = TRUE) {
             fetch_daymet_counties(
-                geom_df       = geom_df,
-                years         = years,
-                cache_dir     = cache_dir,
-                force_refresh = force_refresh,
-                verbose       = verbose
+                geometry_table  = geometry_table,
+                years           = years,
+                cache_directory = cache_directory,
+                force_refresh   = force_refresh,
+                verbose         = verbose
             )
         },
-        load_cache_function  = function(geoids = NULL) {
-            load_daymet_cache(cache_dir = cache_dir, geoids = geoids, years = years)
+        load_cache_function  = function(county_geoids = NULL) {
+            load_daymet_cache(
+                cache_directory = cache_directory,
+                county_geoids   = county_geoids,
+                years           = years
+            )
         }
     )
 }
@@ -148,12 +152,12 @@ compute_county_centroids_4326 <- function(geometry_table) {
     )
 }
 
-# Fetch multi-year Daymet v4 single-pixel CSV for one WGS84 (lat, lon) coordinate
+# Fetch multi-year Daymet v4 single-pixel CSV for one WGS84 (latitude, longitude) coordinate
 fetch_daymet_point <- function(
-    lat,
-    lon,
+    latitude_degrees,
+    longitude_degrees,
     years = DAYMET_YEARS_DEFAULT,
-    geoid = NA_character_
+    county_geoid = NA_character_
 ) {
     years_query_string <- paste(as.integer(years), collapse = ",")
 
@@ -161,8 +165,8 @@ fetch_daymet_point <- function(
     response_text <- with_retries(function(attempt_number) {
         http_response <- request(DAYMET_API_ENDPOINT_URL) |>
             req_url_query(
-                lat   = sprintf("%.6f", as.numeric(lat)),
-                lon   = sprintf("%.6f", as.numeric(lon)),
+                lat   = sprintf("%.6f", as.numeric(latitude_degrees)),
+                lon   = sprintf("%.6f", as.numeric(longitude_degrees)),
                 years = years_query_string,
                 vars  = DAYMET_REQUEST_VARIABLES
             ) |>
@@ -177,7 +181,7 @@ fetch_daymet_point <- function(
     if (is.na(header_line_index)) {
         stop(sprintf(
             "Daymet response for GEOID '%s' (lat=%.4f, lon=%.4f) missing '%s' header.",
-            geoid, lat, lon, DAYMET_CSV_HEADER_PREFIX
+            county_geoid, latitude_degrees, longitude_degrees, DAYMET_CSV_HEADER_PREFIX
         ))
     }
 
@@ -205,15 +209,15 @@ fetch_daymet_point <- function(
     )
 
     weather_table <- data.frame(
-        GEOID = rep(as.character(geoid), length(year_values)),
+        GEOID = rep(as.character(county_geoid), length(year_values)),
         date  = iso_date_strings,
         year  = year_values,
         yday  = yday_values,
         prcp  = pmax(DAYMET_MIN_PRECIPITATION_MM, prcp_values),
         tmax  = tmax_values,
         tmin  = tmin_values,
-        lat   = rep(as.numeric(lat), length(year_values)),
-        lon   = rep(as.numeric(lon), length(year_values)),
+        lat   = rep(as.numeric(latitude_degrees), length(year_values)),
+        lon   = rep(as.numeric(longitude_degrees), length(year_values)),
         stringsAsFactors = FALSE
     )
     weather_table <- weather_table[order(weather_table$date), , drop = FALSE]
@@ -221,27 +225,27 @@ fetch_daymet_point <- function(
     weather_table
 }
 
-# Fetch and atomically cache Daymet v4 daily weather for all counties in `geom_df`
+# Fetch and atomically cache Daymet v4 daily weather for all counties in `geometry_table`
 fetch_daymet_counties <- function(
-    geom_df,
+    geometry_table,
     years = DAYMET_YEARS_DEFAULT,
-    cache_dir = DAYMET_DEFAULT_CACHE_DIRECTORY,
+    cache_directory = DAYMET_DEFAULT_CACHE_DIRECTORY,
     force_refresh = FALSE,
     verbose = TRUE
 ) {
     run_start_time <- proc.time()[["elapsed"]]
-    county_centroids <- compute_county_centroids_4326(geom_df)
+    county_centroids <- compute_county_centroids_4326(geometry_table)
     county_count <- nrow(county_centroids)
 
-    if (!is.null(cache_dir)) {
-        dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+    if (!is.null(cache_directory)) {
+        dir.create(cache_directory, recursive = TRUE, showWarnings = FALSE)
     }
 
     if (isTRUE(verbose)) {
         message(sprintf(
             "[%s] Acquiring %d-%d daily weather for %d county(ies)%s...",
             DAYMET_CLIENT_NAME, min(years), max(years), county_count,
-            if (!is.null(cache_dir)) sprintf(" [cache: %s]", cache_dir) else " [cache: off]"
+            if (!is.null(cache_directory)) sprintf(" [cache: %s]", cache_directory) else " [cache: off]"
         ))
     }
 
@@ -253,8 +257,8 @@ fetch_daymet_counties <- function(
 
     for (county_index in seq_len(county_count)) {
         county_geoid <- county_centroids$GEOID[county_index]
-        cache_path <- if (!is.null(cache_dir)) {
-            daymet_cache_path(cache_dir, county_geoid, years)
+        cache_path <- if (!is.null(cache_directory)) {
+            daymet_cache_path(cache_directory, county_geoid, years)
         } else {
             NULL
         }
@@ -275,10 +279,10 @@ fetch_daymet_counties <- function(
             # Fetch daily weather remotely and persist atomically if caching is enabled
             county_start_time <- proc.time()[["elapsed"]]
             county_weather_table <- fetch_daymet_point(
-                lat   = county_centroids$lat[county_index],
-                lon   = county_centroids$lon[county_index],
-                years = years,
-                geoid = county_geoid
+                latitude_degrees  = county_centroids$lat[county_index],
+                longitude_degrees = county_centroids$lon[county_index],
+                years             = years,
+                county_geoid      = county_geoid
             )
             if (!is.null(cache_path)) {
                 write_parquet_atomic(county_weather_table, cache_path)
@@ -320,27 +324,27 @@ fetch_daymet_counties <- function(
 
 # Load cached per-county Daymet Parquet files directly from disk
 load_daymet_cache <- function(
-    cache_dir = DAYMET_DEFAULT_CACHE_DIRECTORY,
-    geoids = NULL,
+    cache_directory = DAYMET_DEFAULT_CACHE_DIRECTORY,
+    county_geoids = NULL,
     years = DAYMET_YEARS_DEFAULT
 ) {
-    if (!dir.exists(cache_dir)) {
-        stop(sprintf("Daymet cache directory does not exist: '%s'", cache_dir))
+    if (!dir.exists(cache_directory)) {
+        stop(sprintf("Daymet cache directory does not exist: '%s'", cache_directory))
     }
 
     # Discover county GEOIDs from matching Parquet filenames if none were provided
     filename_suffix_pattern <- sprintf("_%d_%d\\.parquet$", min(years), max(years))
-    if (is.null(geoids)) {
-        matching_files <- sort(list.files(cache_dir, pattern = filename_suffix_pattern, full.names = FALSE))
-        geoids <- sub(filename_suffix_pattern, "", matching_files)
+    if (is.null(county_geoids)) {
+        matching_files <- sort(list.files(cache_directory, pattern = filename_suffix_pattern, full.names = FALSE))
+        county_geoids <- sub(filename_suffix_pattern, "", matching_files)
     }
-    county_geoids <- unique(as.character(geoids))
+    county_geoids <- unique(as.character(county_geoids))
 
     # Read each requested county weather Parquet into a named list
     weather_by_county <- vector("list", length(county_geoids))
     names(weather_by_county) <- county_geoids
     for (county_geoid in county_geoids) {
-        cache_path <- daymet_cache_path(cache_dir, county_geoid, years)
+        cache_path <- daymet_cache_path(cache_directory, county_geoid, years)
         if (!file.exists(cache_path)) {
             stop(sprintf("Missing Daymet cache Parquet for GEOID '%s': '%s'", county_geoid, cache_path))
         }

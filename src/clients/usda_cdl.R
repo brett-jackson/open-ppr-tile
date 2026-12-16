@@ -82,29 +82,29 @@ CROPSCAPE_TEMP_PART_EXTENSION        <- ".part"
 STATE_FIPS_PREFIX_LENGTH             <- 2L
 
 # Build paired quarter and point Parquet cache paths for one county GEOID
-cdl_cache_paths <- function(cache_dir, county_geoid) {
+cdl_cache_paths <- function(cache_directory, county_geoid) {
     list(
-        quarters = file.path(cache_dir, paste0(county_geoid, "_quarters.parquet")),
-        points   = file.path(cache_dir, paste0(county_geoid, "_points.parquet"))
+        quarters = file.path(cache_directory, paste0(county_geoid, "_quarters.parquet")),
+        points   = file.path(cache_directory, paste0(county_geoid, "_points.parquet"))
     )
 }
 
 # Build crop-history Parquet cache path for one county GEOID
-cdl_crop_history_cache_path <- function(cache_dir, county_geoid) {
-    file.path(cache_dir, paste0(county_geoid, "_crop_history.parquet"))
+cdl_crop_history_cache_path <- function(cache_directory, county_geoid) {
+    file.path(cache_directory, paste0(county_geoid, "_crop_history.parquet"))
 }
 
 # Construct a standardized `data_client` instance for CDL stable-cropland screening
 create_cdl_screening_client <- function(
-    cache_dir = CDL_DEFAULT_CACHE_DIRECTORY,
+    cache_directory = CDL_DEFAULT_CACHE_DIRECTORY,
     years = CDL_DEFAULT_SCREEN_YEARS,
-    min_cult_frac = CDL_DEFAULT_MIN_CULTIVATED_FRACTION,
+    min_cultivated_fraction = CDL_DEFAULT_MIN_CULTIVATED_FRACTION,
     min_stable_share = CDL_DEFAULT_MIN_STABLE_SHARE,
     overview_level = CDL_DEFAULT_OVERVIEW_LEVEL
 ) {
     create_data_client(
         client_name          = CDL_CLIENT_NAME,
-        cache_directory      = cache_dir,
+        cache_directory      = cache_directory,
         cache_paths_function = cdl_cache_paths,
         fetch_function       = function(
             quarters,
@@ -114,24 +114,24 @@ create_cdl_screening_client <- function(
             verbose = TRUE
         ) {
             filter_stable_cropland(
-                quarters            = quarters,
-                grid_points         = grid_points,
-                years               = years,
-                min_cult_frac       = min_cult_frac,
-                min_stable_share    = min_stable_share,
-                overview_level      = overview_level,
-                drop_noncrop_points = drop_noncrop_points,
-                cache_dir           = cache_dir,
-                force_refresh       = force_refresh,
-                verbose             = verbose
+                quarters                = quarters,
+                grid_points             = grid_points,
+                years                   = years,
+                min_cultivated_fraction = min_cultivated_fraction,
+                min_stable_share        = min_stable_share,
+                overview_level          = overview_level,
+                drop_noncrop_points     = drop_noncrop_points,
+                cache_directory         = cache_directory,
+                force_refresh           = force_refresh,
+                verbose                 = verbose
             )
         },
-        load_cache_function  = function(geoids = NULL, drop_noncrop_points = FALSE, as_sf = FALSE) {
+        load_cache_function  = function(county_geoids = NULL, drop_noncrop_points = FALSE, return_sf = FALSE) {
             load_cdl_cache(
-                cache_dir           = cache_dir,
-                geoids              = geoids,
+                cache_directory     = cache_directory,
+                county_geoids       = county_geoids,
                 drop_noncrop_points = drop_noncrop_points,
-                as_sf               = as_sf
+                return_sf           = return_sf
             )
         }
     )
@@ -139,25 +139,25 @@ create_cdl_screening_client <- function(
 
 # Construct a standardized `data_client` instance for 2008-2025 CropScape history
 create_cdl_history_client <- function(
-    cache_dir = CROPSCAPE_DEFAULT_CACHE_DIRECTORY,
+    cache_directory = CROPSCAPE_DEFAULT_CACHE_DIRECTORY,
     years = CROPSCAPE_DEFAULT_HISTORY_YEARS
 ) {
     create_data_client(
         client_name          = CDL_HISTORY_CLIENT_NAME,
-        cache_directory      = cache_dir,
+        cache_directory      = cache_directory,
         cache_paths_function = cdl_crop_history_cache_path,
         fetch_function       = function(quarters, grid_points = NULL, force_refresh = FALSE, verbose = TRUE) {
             attach_cdl_crop_history(
-                quarters      = quarters,
-                grid_points   = grid_points,
-                years         = years,
-                cache_dir     = cache_dir,
-                force_refresh = force_refresh,
-                verbose       = verbose
+                quarters        = quarters,
+                grid_points     = grid_points,
+                years           = years,
+                cache_directory = cache_directory,
+                force_refresh   = force_refresh,
+                verbose         = verbose
             )
         },
-        load_cache_function  = function(geoids = NULL) {
-            load_cdl_crop_history(cache_dir = cache_dir, geoids = geoids)
+        load_cache_function  = function(county_geoids = NULL) {
+            load_cdl_crop_history(cache_directory = cache_directory, county_geoids = county_geoids)
         }
     )
 }
@@ -366,7 +366,7 @@ filter_stable_cropland_batch <- function(
     quarters,
     grid_points,
     years = CDL_DEFAULT_SCREEN_YEARS,
-    min_cult_frac = CDL_DEFAULT_MIN_CULTIVATED_FRACTION,
+    min_cultivated_fraction = CDL_DEFAULT_MIN_CULTIVATED_FRACTION,
     min_stable_share = CDL_DEFAULT_MIN_STABLE_SHARE,
     overview_level = CDL_DEFAULT_OVERVIEW_LEVEL,
     verbose = TRUE
@@ -382,7 +382,7 @@ filter_stable_cropland_batch <- function(
 
     # Determine point-level cultivated stability across available years
     available_year_count <- ncol(cdl_code_matrix)
-    required_cultivated_years <- max(1L, as.integer(ceiling(min_cult_frac * available_year_count)))
+    required_cultivated_years <- max(1L, as.integer(ceiling(min_cultivated_fraction * available_year_count)))
     cultivated_mask_matrix <- !is.na(cdl_code_matrix) & cdl_code_matrix > 0L & !(cdl_code_matrix %in% NON_CROP_CDL)
     cultivated_year_counts <- rowSums(cultivated_mask_matrix)
     point_is_stable <- cultivated_year_counts >= required_cultivated_years
@@ -462,10 +462,10 @@ filter_stable_cropland_batch <- function(
 
 # Load cached per-county CDL Parquets directly from disk
 load_cdl_cache <- function(
-    cache_dir = CDL_DEFAULT_CACHE_DIRECTORY,
-    geoids = NULL,
+    cache_directory = CDL_DEFAULT_CACHE_DIRECTORY,
+    county_geoids = NULL,
     drop_noncrop_points = FALSE,
-    as_sf = FALSE
+    return_sf = FALSE
 ) {
     filter_points <- if (isTRUE(drop_noncrop_points)) {
         function(points_table) points_table[points_table$is_stable_crop, , drop = FALSE]
@@ -473,15 +473,15 @@ load_cdl_cache <- function(
         NULL
     }
     loaded <- load_paired_county_cache(
-        cache_directory        = cache_dir,
-        county_geoids          = geoids,
+        cache_directory        = cache_directory,
+        county_geoids          = county_geoids,
         quarters_file_pattern  = CDL_CACHE_QUARTERS_PATTERN,
         cache_paths_function   = cdl_cache_paths,
         client_label           = CDL_CLIENT_NAME,
         filter_points_function = filter_points
     )
 
-    if (isTRUE(as_sf)) {
+    if (isTRUE(return_sf)) {
         quarters_sf <- if (nrow(loaded$quarters) > 0L) {
             st_as_sf(loaded$quarters, coords = c("cx", "cy"), crs = CONUS_ALBERS_EPSG, remove = FALSE)
         } else {
@@ -503,11 +503,11 @@ filter_stable_cropland <- function(
     quarters,
     grid_points,
     years = CDL_DEFAULT_SCREEN_YEARS,
-    min_cult_frac = CDL_DEFAULT_MIN_CULTIVATED_FRACTION,
+    min_cultivated_fraction = CDL_DEFAULT_MIN_CULTIVATED_FRACTION,
     min_stable_share = CDL_DEFAULT_MIN_STABLE_SHARE,
     overview_level = CDL_DEFAULT_OVERVIEW_LEVEL,
     drop_noncrop_points = FALSE,
-    cache_dir = CDL_DEFAULT_CACHE_DIRECTORY,
+    cache_directory = CDL_DEFAULT_CACHE_DIRECTORY,
     force_refresh = FALSE,
     verbose = TRUE
 ) {
@@ -553,8 +553,8 @@ filter_stable_cropland <- function(
         return(list(quarters = empty_quarters, grid_points = empty_points, stats = empty_stats))
     }
 
-    use_county_cache <- !is.null(cache_dir) && ("GEOID" %in% names(quarters))
-    if (use_county_cache) dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+    use_county_cache <- !is.null(cache_directory) && ("GEOID" %in% names(quarters))
+    if (use_county_cache) dir.create(cache_directory, recursive = TRUE, showWarnings = FALSE)
 
     if (isTRUE(verbose)) {
         message(sprintf(
@@ -562,7 +562,7 @@ filter_stable_cropland <- function(
             CDL_CLIENT_NAME,
             format(input_quarter_count, big.mark = ","),
             format(input_point_count, big.mark = ","),
-            if (use_county_cache) sprintf(" [cache: %s]", cache_dir) else " [cache: off]"
+            if (use_county_cache) sprintf(" [cache: %s]", cache_directory) else " [cache: off]"
         ))
     }
 
@@ -586,7 +586,7 @@ filter_stable_cropland <- function(
             county_quarter_rows <- quarter_rows_by_county[[county_geoid]]
             county_point_rows <- point_rows_by_county[[county_geoid]]
             county_quarters <- quarters[county_quarter_rows, ]
-            cache_paths <- cdl_cache_paths(cache_dir, county_geoid)
+            cache_paths <- cdl_cache_paths(cache_directory, county_geoid)
             cache_state <- resolve_cache_state(cache_paths, force_refresh = force_refresh)
 
             if (identical(cache_state, CACHE_STATE_HIT)) {
@@ -654,13 +654,13 @@ filter_stable_cropland <- function(
                     county_quarters_output$crop_2024    <- character(0)
                 } else {
                     batch_result <- filter_stable_cropland_batch(
-                        quarters         = county_quarters,
-                        grid_points      = county_points_subset,
-                        years            = years,
-                        min_cult_frac    = min_cult_frac,
-                        min_stable_share = min_stable_share,
-                        overview_level   = overview_level,
-                        verbose          = isTRUE(verbose) && (county_count == 1L)
+                        quarters                = county_quarters,
+                        grid_points             = county_points_subset,
+                        years                   = years,
+                        min_cultivated_fraction = min_cultivated_fraction,
+                        min_stable_share        = min_stable_share,
+                        overview_level          = overview_level,
+                        verbose                 = isTRUE(verbose) && (county_count == 1L)
                     )
                     quarters_cache_table <- batch_result$quarters_df
                     county_points_table <- batch_result$points_df
@@ -719,13 +719,13 @@ filter_stable_cropland <- function(
     } else {
         # Screen all supplied quarters in a single uncached batch
         batch_result <- filter_stable_cropland_batch(
-            quarters         = quarters,
-            grid_points      = grid_points,
-            years            = years,
-            min_cult_frac    = min_cult_frac,
-            min_stable_share = min_stable_share,
-            overview_level   = overview_level,
-            verbose          = verbose
+            quarters                = quarters,
+            grid_points             = grid_points,
+            years                   = years,
+            min_cultivated_fraction = min_cultivated_fraction,
+            min_stable_share        = min_stable_share,
+            overview_level          = overview_level,
+            verbose                 = verbose
         )
         total_sample_seconds <- batch_result$sample_sec
         queried_county_count <- if ("GEOID" %in% names(quarters)) length(unique(quarters$GEOID)) else 1L
@@ -920,18 +920,18 @@ fetch_cdl_crop_history <- function(
     quarters,
     grid_points,
     years = CROPSCAPE_DEFAULT_HISTORY_YEARS,
-    cache_dir = CROPSCAPE_DEFAULT_CACHE_DIRECTORY,
-    tmp_dir = file.path(tempdir(), "cdl_cropscape"),
+    cache_directory = CROPSCAPE_DEFAULT_CACHE_DIRECTORY,
+    temporary_directory = file.path(tempdir(), "cdl_cropscape"),
     force_refresh = FALSE,
     verbose = TRUE
 ) {
-    dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+    dir.create(cache_directory, recursive = TRUE, showWarnings = FALSE)
     years <- sort(unique(as.integer(years)))
     year_column_names <- paste0("cdl_", years)
 
     quarters_table <- if (inherits(quarters, "sf")) st_drop_geometry(quarters) else as.data.frame(quarters)
     county_geoids <- sort(unique(as.character(quarters_table$GEOID)))
-    cache_paths <- cdl_crop_history_cache_path(cache_dir, county_geoids)
+    cache_paths <- cdl_crop_history_cache_path(cache_directory, county_geoids)
 
     missing_mask <- if (isTRUE(force_refresh)) rep(TRUE, length(county_geoids)) else !file.exists(cache_paths)
     missing_geoids <- county_geoids[missing_mask]
@@ -941,20 +941,20 @@ fetch_cdl_crop_history <- function(
         if (isTRUE(verbose)) {
             message(sprintf(
                 "[%s] All %d counties already cached in '%s'.",
-                CDL_HISTORY_CLIENT_NAME, length(county_geoids), cache_dir
+                CDL_HISTORY_CLIENT_NAME, length(county_geoids), cache_directory
             ))
         }
-        return(invisible(list(cached = length(county_geoids), fetched = 0L, cache_dir = cache_dir)))
+        return(invisible(list(cached = length(county_geoids), fetched = 0L, cache_directory = cache_directory)))
     }
 
     if (is.null(grid_points)) {
         stop(sprintf(
             "[%s] %d counties missing from '%s'; pass `grid_points` to fetch them.",
-            CDL_HISTORY_CLIENT_NAME, length(missing_geoids), cache_dir
+            CDL_HISTORY_CLIENT_NAME, length(missing_geoids), cache_directory
         ))
     }
 
-    dir.create(tmp_dir, recursive = TRUE, showWarnings = FALSE)
+    dir.create(temporary_directory, recursive = TRUE, showWarnings = FALSE)
     points_table <- if (inherits(grid_points, "sf")) st_drop_geometry(grid_points) else as.data.frame(grid_points)
     all_points_albers <- extract_points_albers_5070(grid_points)
     points_table$.x_5070 <- all_points_albers[, 1L]
@@ -1000,7 +1000,7 @@ fetch_cdl_crop_history <- function(
             calendar_year <- years[year_index]
             year_start_time <- proc.time()[["elapsed"]]
             tif_url <- cropscape_cdl_url(calendar_year, state_fips)
-            tif_path <- file.path(tmp_dir, sprintf("CDL_%d_%s.tif", calendar_year, state_fips))
+            tif_path <- file.path(temporary_directory, sprintf("CDL_%d_%s.tif", calendar_year, state_fips))
             on.exit(unlink(tif_path), add = TRUE)
             download_cropscape_tif(tif_url, tif_path)
 
@@ -1051,7 +1051,7 @@ fetch_cdl_crop_history <- function(
             }
             write_parquet_atomic(
                 county_history_table,
-                cdl_crop_history_cache_path(cache_dir, county_geoid)
+                cdl_crop_history_cache_path(cache_directory, county_geoid)
             )
         }
     }
@@ -1067,31 +1067,31 @@ fetch_cdl_crop_history <- function(
     }
 
     invisible(list(
-        cached    = length(county_geoids) - length(missing_geoids),
-        fetched   = length(missing_geoids),
-        cache_dir = cache_dir
+        cached          = length(county_geoids) - length(missing_geoids),
+        fetched         = length(missing_geoids),
+        cache_directory = cache_directory
     ))
 }
 
 # Load cached per-county CDL crop-history Parquets into one data.frame
 load_cdl_crop_history <- function(
-    cache_dir = CROPSCAPE_DEFAULT_CACHE_DIRECTORY,
-    geoids = NULL
+    cache_directory = CROPSCAPE_DEFAULT_CACHE_DIRECTORY,
+    county_geoids = NULL
 ) {
-    if (!dir.exists(cache_dir)) {
-        stop(sprintf("CDL crop history cache directory '%s' does not exist.", cache_dir))
+    if (!dir.exists(cache_directory)) {
+        stop(sprintf("CDL crop history cache directory '%s' does not exist.", cache_directory))
     }
-    if (is.null(geoids)) {
-        history_files <- sort(list.files(cache_dir, pattern = CROPSCAPE_HISTORY_FILE_PATTERN, full.names = FALSE))
-        geoids <- sub(CROPSCAPE_HISTORY_FILE_PATTERN, "", history_files)
+    if (is.null(county_geoids)) {
+        history_files <- sort(list.files(cache_directory, pattern = CROPSCAPE_HISTORY_FILE_PATTERN, full.names = FALSE))
+        county_geoids <- sub(CROPSCAPE_HISTORY_FILE_PATTERN, "", history_files)
     }
-    county_geoids <- unique(as.character(geoids))
+    county_geoids <- unique(as.character(county_geoids))
     county_tables <- vector("list", length(county_geoids))
     for (county_index in seq_along(county_geoids)) {
         county_geoid <- county_geoids[county_index]
-        cache_path <- cdl_crop_history_cache_path(cache_dir, county_geoid)
+        cache_path <- cdl_crop_history_cache_path(cache_directory, county_geoid)
         if (!file.exists(cache_path)) {
-            stop(sprintf("Missing CDL crop history Parquet for GEOID '%s' in '%s'", county_geoid, cache_dir))
+            stop(sprintf("Missing CDL crop history Parquet for GEOID '%s' in '%s'", county_geoid, cache_directory))
         }
         county_tables[[county_index]] <- as.data.frame(read_parquet(cache_path))
     }
@@ -1105,7 +1105,7 @@ attach_cdl_crop_history <- function(
     quarters,
     grid_points = NULL,
     years = CROPSCAPE_DEFAULT_HISTORY_YEARS,
-    cache_dir = CROPSCAPE_DEFAULT_CACHE_DIRECTORY,
+    cache_directory = CROPSCAPE_DEFAULT_CACHE_DIRECTORY,
     force_refresh = FALSE,
     verbose = TRUE
 ) {
@@ -1113,16 +1113,16 @@ attach_cdl_crop_history <- function(
     if (nrow(quarters) == 0L) return(quarters)
 
     fetch_cdl_crop_history(
-        quarters      = quarters,
-        grid_points   = grid_points,
-        years         = years,
-        cache_dir     = cache_dir,
-        force_refresh = force_refresh,
-        verbose       = verbose
+        quarters        = quarters,
+        grid_points     = grid_points,
+        years           = years,
+        cache_directory = cache_directory,
+        force_refresh   = force_refresh,
+        verbose         = verbose
     )
 
     quarter_geoids <- unique(as.character(quarters$GEOID))
-    history_table <- load_cdl_crop_history(cache_dir = cache_dir, geoids = quarter_geoids)
+    history_table <- load_cdl_crop_history(cache_directory = cache_directory, county_geoids = quarter_geoids)
 
     # Join history columns onto quarters by deterministic unit_key
     match_indices <- match(quarters$unit_key, history_table$unit_key)
@@ -1130,7 +1130,7 @@ attach_cdl_crop_history <- function(
     if (unmatched_count > 0L) {
         warning(sprintf(
             "[%s] %d/%d quarters had no matching unit_key in '%s'.",
-            CDL_HISTORY_CLIENT_NAME, unmatched_count, nrow(quarters), cache_dir
+            CDL_HISTORY_CLIENT_NAME, unmatched_count, nrow(quarters), cache_directory
         ))
     }
 

@@ -192,6 +192,15 @@ client_load_cache.data_client <- function(data_client, ...) {
     data_client$load_cache_function(...)
 }
 
+# Check whether all cache files for a `data_client` target exist on disk
+client_is_cached <- function(data_client, ...) {
+    UseMethod("client_is_cached")
+}
+
+client_is_cached.data_client <- function(data_client, ...) {
+    identical(resolve_cache_state(client_cache_paths(data_client, ...)), CACHE_STATE_HIT)
+}
+
 # Determine cache state (`CACHE_DISABLED`, `CACHE_HIT`, or `CACHE_MISS`)
 resolve_cache_state <- function(cache_paths, force_refresh = FALSE) {
     if (is.null(cache_paths)) return(CACHE_STATE_DISABLED)
@@ -1072,7 +1081,7 @@ run_satellite_epoch_client <- function(
     if (!"pt_rel_elev" %in% names(grid_points)) {
         if (!isTRUE(allow_missing_elevation)) {
             stop(sprintf(
-                "`grid_points$pt_rel_elev` (from 3DEP terrain) is missing. Run 3DEP terrain first so %s wet-spot contrasts are valid, or pass allow_missing_elev = TRUE for a test run.",
+                "`grid_points$pt_rel_elev` (from 3DEP terrain) is missing. Run 3DEP terrain first so %s wet-spot contrasts are valid, or pass allow_missing_elevation = TRUE for a test run.",
                 contrast_column_label
             ))
         }
@@ -1084,7 +1093,7 @@ run_satellite_epoch_client <- function(
     }
     if (is.null(water_table_weights_by_county) && !isTRUE(allow_unweighted)) {
         stop(sprintf(
-            "`w_wt_by_county` (from Daymet + Hooghoudt) is NULL. Compute daily water-table weights first so scene ranking and %s features are valid, or pass allow_unweighted = TRUE for a test run.",
+            "`water_table_weights_by_county` (from Daymet + Hooghoudt) is NULL. Compute daily water-table weights first so scene ranking and %s features are valid, or pass allow_unweighted = TRUE for a test run.",
             weight_column_label
         ))
     }
@@ -1181,7 +1190,7 @@ run_satellite_epoch_client <- function(
                     }
                     if (is.null(county_water_table_weights) && !isTRUE(allow_unweighted)) {
                         stop(sprintf(
-                            "Missing Hooghoudt weights for GEOID '%s' in `w_wt_by_county` (set allow_unweighted = TRUE to bypass).",
+                            "Missing Hooghoudt weights for GEOID '%s' in `water_table_weights_by_county` (set allow_unweighted = TRUE to bypass).",
                             county_geoid
                         ))
                     }

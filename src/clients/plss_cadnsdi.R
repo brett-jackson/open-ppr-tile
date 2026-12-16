@@ -153,8 +153,8 @@ write_geojson_atomic <- function(spatial_table, destination_path) {
 }
 
 # Build per-county PLSS GeoPackage cache path for one county GEOID
-plss_county_cache_path <- function(counties_cache_dir, county_geoid) {
-    file.path(counties_cache_dir, paste0(county_geoid, ".gpkg"))
+plss_county_cache_path <- function(counties_cache_directory, county_geoid) {
+    file.path(counties_cache_directory, paste0(county_geoid, ".gpkg"))
 }
 
 # --------------------------------------------------------------------------------
@@ -189,7 +189,7 @@ create_tigris_counties_client <- function(
 
 # Construct a standardized `data_client` for BLM CadNSDI PLSS quarter-sections
 create_plss_client <- function(
-    counties_cache_dir = PLSS_DEFAULT_COUNTIES_DIRECTORY,
+    counties_cache_directory = PLSS_DEFAULT_COUNTIES_DIRECTORY,
     merged_gpkg_path = PLSS_DEFAULT_MERGED_GPKG_PATH,
     states = PPR_DEFAULT_STATE_ABBREVIATIONS,
     counties_cache_path = COUNTIES_DEFAULT_CACHE_PATH,
@@ -197,32 +197,32 @@ create_plss_client <- function(
 ) {
     create_data_client(
         client_name          = PLSS_CLIENT_NAME,
-        cache_directory      = counties_cache_dir,
+        cache_directory      = counties_cache_directory,
         cache_paths_function = plss_county_cache_path,
         fetch_function       = function(
-            counties_sf = NULL,
+            counties_polygons = NULL,
             force_refresh = FALSE,
             load_merged = FALSE,
             verbose = TRUE
         ) {
             fetch_plss_quarters(
-                counties_sf         = counties_sf,
-                states              = states,
-                counties_cache_path = counties_cache_path,
-                counties_cache_dir  = counties_cache_dir,
-                merged_gpkg_path    = merged_gpkg_path,
-                worker_count        = worker_count,
-                force_refresh       = force_refresh,
-                load_merged         = load_merged,
-                verbose             = verbose
+                counties_polygons        = counties_polygons,
+                states                   = states,
+                counties_cache_path      = counties_cache_path,
+                counties_cache_directory = counties_cache_directory,
+                merged_gpkg_path         = merged_gpkg_path,
+                worker_count             = worker_count,
+                force_refresh            = force_refresh,
+                load_merged              = load_merged,
+                verbose                  = verbose
             )
         },
-        load_cache_function  = function(geoids = NULL, from_merged = TRUE) {
+        load_cache_function  = function(county_geoids = NULL, from_merged = TRUE) {
             load_plss_cache(
-                merged_gpkg_path   = merged_gpkg_path,
-                counties_cache_dir = counties_cache_dir,
-                geoids             = geoids,
-                from_merged        = from_merged
+                merged_gpkg_path         = merged_gpkg_path,
+                counties_cache_directory = counties_cache_directory,
+                county_geoids            = county_geoids,
+                from_merged              = from_merged
             )
         }
     )
@@ -453,10 +453,10 @@ read_merged_plss_geoids <- function(merged_gpkg_path) {
 
 # Download and cache PLSS quarter-sections for all missing counties and merge to GPKG
 fetch_plss_quarters <- function(
-    counties_sf = NULL,
+    counties_polygons = NULL,
     states = PPR_DEFAULT_STATE_ABBREVIATIONS,
     counties_cache_path = COUNTIES_DEFAULT_CACHE_PATH,
-    counties_cache_dir = PLSS_DEFAULT_COUNTIES_DIRECTORY,
+    counties_cache_directory = PLSS_DEFAULT_COUNTIES_DIRECTORY,
     merged_gpkg_path = PLSS_DEFAULT_MERGED_GPKG_PATH,
     worker_count = PLSS_DEFAULT_PARALLEL_WORKERS,
     force_refresh = FALSE,
@@ -466,8 +466,8 @@ fetch_plss_quarters <- function(
     run_start_time <- proc.time()[["elapsed"]]
 
     # Ensure EPSG:5070 county polygons are available
-    if (is.null(counties_sf)) {
-        counties_sf <- fetch_ppr_counties(
+    if (is.null(counties_polygons)) {
+        counties_polygons <- fetch_ppr_counties(
             states        = states,
             cache_path    = counties_cache_path,
             force_refresh = force_refresh,
@@ -481,15 +481,15 @@ fetch_plss_quarters <- function(
     } else {
         read_merged_plss_geoids(merged_gpkg_path)
     }
-    missing_counties <- counties_sf[!(as.character(counties_sf$GEOID) %in% finished_geoids), ]
+    missing_counties <- counties_polygons[!(as.character(counties_polygons$GEOID) %in% finished_geoids), ]
     missing_count <- nrow(missing_counties)
-    already_merged_count <- nrow(counties_sf) - missing_count
+    already_merged_count <- nrow(counties_polygons) - missing_count
     downloaded_count <- 0L
     reused_county_gpkg_count <- 0L
     failed_count <- 0L
 
     if (missing_count > 0L) {
-        dir.create(counties_cache_dir, recursive = TRUE, showWarnings = FALSE)
+        dir.create(counties_cache_directory, recursive = TRUE, showWarnings = FALSE)
         if (isTRUE(verbose)) {
             message(sprintf(
                 "[%s] %d county(ies) missing from '%s' (%d already merged); acquiring...",
@@ -502,7 +502,7 @@ fetch_plss_quarters <- function(
             as.character(missing_counties$GEOID),
             function(county_geoid) {
                 resolve_cache_state(
-                    plss_county_cache_path(counties_cache_dir, county_geoid),
+                    plss_county_cache_path(counties_cache_directory, county_geoid),
                     force_refresh = force_refresh
                 )
             },
@@ -517,7 +517,7 @@ fetch_plss_quarters <- function(
                 county_row <- counties_to_download[row_index, ]
                 county_geoid <- as.character(county_row$GEOID)
                 county_name <- if ("NAME" %in% names(county_row)) as.character(county_row$NAME) else county_geoid
-                county_file_path <- plss_county_cache_path(counties_cache_dir, county_geoid)
+                county_file_path <- plss_county_cache_path(counties_cache_directory, county_geoid)
                 tryCatch({
                     county_quarters <- fetch_plss_county_quarters(county_row)
                     if (is.null(county_quarters) || nrow(county_quarters) == 0L) return("empty")
@@ -540,7 +540,7 @@ fetch_plss_quarters <- function(
                 clusterEvalQ(worker_cluster, source("src/clients/plss_cadnsdi.R"))
                 clusterExport(
                     worker_cluster,
-                    varlist = c("counties_to_download", "counties_cache_dir", "verbose"),
+                    varlist = c("counties_to_download", "counties_cache_directory", "verbose"),
                     envir   = environment()
                 )
                 download_statuses <- unlist(parLapply(
@@ -567,7 +567,7 @@ fetch_plss_quarters <- function(
             }
             for (county_index in seq_len(missing_count)) {
                 county_geoid <- as.character(missing_counties$GEOID[county_index])
-                county_file_path <- plss_county_cache_path(counties_cache_dir, county_geoid)
+                county_file_path <- plss_county_cache_path(counties_cache_directory, county_geoid)
                 if (!file.exists(county_file_path)) next
                 county_quarters <- st_read(county_file_path, quiet = TRUE)
                 st_write(
@@ -582,13 +582,13 @@ fetch_plss_quarters <- function(
     } else if (isTRUE(verbose)) {
         message(sprintf(
             "[%s] All %d counties already cached in '%s'.",
-            PLSS_CLIENT_NAME, nrow(counties_sf), merged_gpkg_path
+            PLSS_CLIENT_NAME, nrow(counties_polygons), merged_gpkg_path
         ))
     }
 
     elapsed_seconds <- proc.time()[["elapsed"]] - run_start_time
     summary_stats <- list(
-        counties_total      = nrow(counties_sf),
+        counties_total      = nrow(counties_polygons),
         counties_cached     = already_merged_count + reused_county_gpkg_count,
         counties_downloaded = downloaded_count,
         counties_failed     = failed_count,
@@ -612,7 +612,7 @@ fetch_plss_quarters <- function(
     }
 
     list(
-        counties         = counties_sf,
+        counties         = counties_polygons,
         quarters         = quarters_output,
         merged_gpkg_path = merged_gpkg_path,
         stats            = summary_stats
@@ -622,26 +622,26 @@ fetch_plss_quarters <- function(
 # Load cached PLSS quarter-sections from either the merged GeoPackage or county GeoPackages
 load_plss_cache <- function(
     merged_gpkg_path = PLSS_DEFAULT_MERGED_GPKG_PATH,
-    counties_cache_dir = PLSS_DEFAULT_COUNTIES_DIRECTORY,
-    geoids = NULL,
+    counties_cache_directory = PLSS_DEFAULT_COUNTIES_DIRECTORY,
+    county_geoids = NULL,
     from_merged = TRUE
 ) {
-    if (isTRUE(from_merged) && is.null(geoids) && file.exists(merged_gpkg_path)) {
+    if (isTRUE(from_merged) && is.null(county_geoids) && file.exists(merged_gpkg_path)) {
         return(st_read(merged_gpkg_path, layer = PLSS_GPKG_LAYER_NAME, quiet = TRUE))
     }
 
-    if (!dir.exists(counties_cache_dir)) {
-        stop(sprintf("PLSS county cache directory does not exist: '%s'", counties_cache_dir))
+    if (!dir.exists(counties_cache_directory)) {
+        stop(sprintf("PLSS county cache directory does not exist: '%s'", counties_cache_directory))
     }
-    if (is.null(geoids)) {
-        county_files <- sort(list.files(counties_cache_dir, pattern = PLSS_COUNTY_GPKG_PATTERN, full.names = FALSE))
-        geoids <- sub(PLSS_COUNTY_GPKG_PATTERN, "", county_files)
+    if (is.null(county_geoids)) {
+        county_files <- sort(list.files(counties_cache_directory, pattern = PLSS_COUNTY_GPKG_PATTERN, full.names = FALSE))
+        county_geoids <- sub(PLSS_COUNTY_GPKG_PATTERN, "", county_files)
     }
-    county_geoids <- unique(as.character(geoids))
+    county_geoids <- unique(as.character(county_geoids))
     county_tables <- vector("list", length(county_geoids))
     for (county_index in seq_along(county_geoids)) {
         county_geoid <- county_geoids[county_index]
-        county_path <- plss_county_cache_path(counties_cache_dir, county_geoid)
+        county_path <- plss_county_cache_path(counties_cache_directory, county_geoid)
         if (!file.exists(county_path)) {
             stop(sprintf("Missing PLSS county GeoPackage for GEOID '%s': '%s'", county_geoid, county_path))
         }

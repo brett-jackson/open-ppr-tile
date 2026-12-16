@@ -83,18 +83,18 @@ HORIZON_SHORT_COLUMN_NAMES         <- c(
 )
 
 # Build paired quarter and point Parquet cache paths for one county GEOID
-soils_cache_paths <- function(cache_dir, county_geoid) {
+soils_cache_paths <- function(cache_directory, county_geoid) {
     list(
-        quarters = file.path(cache_dir, paste0(county_geoid, "_soils_quarters.parquet")),
-        points   = file.path(cache_dir, paste0(county_geoid, "_soils_points.parquet"))
+        quarters = file.path(cache_directory, paste0(county_geoid, "_soils_quarters.parquet")),
+        points   = file.path(cache_directory, paste0(county_geoid, "_soils_points.parquet"))
     )
 }
 
 # Construct a standardized `data_client` instance for gNATSGO + NRCS SDA soils
 create_gnatsgo_soils_client <- function(
-    cache_dir = SOILS_DEFAULT_CACHE_DIRECTORY,
+    cache_directory = SOILS_DEFAULT_CACHE_DIRECTORY,
     sda_cache_path = SOILS_DEFAULT_SDA_CACHE_PATH,
-    raw_sda_dir = DEFAULT_RAW_SDA_DIR,
+    raw_sda_directory = DEFAULT_RAW_SDA_DIR,
     overview_level = GNATSGO_DEFAULT_OVERVIEW_LEVEL,
     soil_layers = DEFAULT_SOIL_LAYERS,
     component_mode = c("dominant", "weighted"),
@@ -103,7 +103,7 @@ create_gnatsgo_soils_client <- function(
     component_mode <- match.arg(component_mode)
     create_data_client(
         client_name          = SOILS_CLIENT_NAME,
-        cache_directory      = cache_dir,
+        cache_directory      = cache_directory,
         cache_paths_function = soils_cache_paths,
         fetch_function       = function(
             quarters,
@@ -114,23 +114,23 @@ create_gnatsgo_soils_client <- function(
             verbose = TRUE
         ) {
             attach_gnatsgo_soils(
-                quarters       = quarters,
-                grid_points    = grid_points,
-                overview_level = overview_level,
-                cache_dir      = cache_dir,
-                sda_cache_path = sda_cache_path,
-                raw_sda_dir    = raw_sda_dir,
-                soil_layers    = soil_layers,
-                component_mode = component_mode,
-                attach_raw_sda = attach_raw_sda,
-                return_raw_sda = return_raw_sda,
-                batch_size     = batch_size,
-                force_refresh  = force_refresh,
-                verbose        = verbose
+                quarters          = quarters,
+                grid_points       = grid_points,
+                overview_level    = overview_level,
+                cache_directory   = cache_directory,
+                sda_cache_path    = sda_cache_path,
+                raw_sda_directory = raw_sda_directory,
+                soil_layers       = soil_layers,
+                component_mode    = component_mode,
+                attach_raw_sda    = attach_raw_sda,
+                return_raw_sda    = return_raw_sda,
+                batch_size        = batch_size,
+                force_refresh     = force_refresh,
+                verbose           = verbose
             )
         },
-        load_cache_function  = function(geoids = NULL) {
-            load_soils_cache(cache_dir = cache_dir, geoids = geoids)
+        load_cache_function  = function(county_geoids = NULL) {
+            load_soils_cache(cache_directory = cache_directory, county_geoids = county_geoids)
         }
     )
 }
@@ -621,12 +621,12 @@ attach_soils_batch <- function(
 
 # Load cached per-county soil Parquet tables directly from disk
 load_soils_cache <- function(
-    cache_dir = SOILS_DEFAULT_CACHE_DIRECTORY,
-    geoids = NULL
+    cache_directory = SOILS_DEFAULT_CACHE_DIRECTORY,
+    county_geoids = NULL
 ) {
     load_paired_county_cache(
-        cache_directory       = cache_dir,
-        county_geoids         = geoids,
+        cache_directory       = cache_directory,
+        county_geoids         = county_geoids,
         quarters_file_pattern = SOILS_CACHE_QUARTERS_PATTERN,
         cache_paths_function  = soils_cache_paths,
         client_label          = SOILS_CLIENT_NAME
@@ -634,17 +634,17 @@ load_soils_cache <- function(
 }
 
 # Load raw relational NRCS SDA Parquet tables cached on disk
-load_raw_sda_tables <- function(raw_sda_dir = DEFAULT_RAW_SDA_DIR) {
-    if (is.null(raw_sda_dir) || !dir.exists(raw_sda_dir)) return(NULL)
+load_raw_sda_tables <- function(raw_sda_directory = DEFAULT_RAW_SDA_DIR) {
+    if (is.null(raw_sda_directory) || !dir.exists(raw_sda_directory)) return(NULL)
     table_paths <- setNames(
-        file.path(raw_sda_dir, paste0(RAW_SDA_TABLE_NAMES, ".parquet")),
+        file.path(raw_sda_directory, paste0(RAW_SDA_TABLE_NAMES, ".parquet")),
         RAW_SDA_TABLE_NAMES
     )
     missing_tables <- RAW_SDA_TABLE_NAMES[!file.exists(table_paths)]
     if (length(missing_tables) > 0L) {
         warning(sprintf(
             "Missing raw SDA Parquet table(s) in '%s': %s",
-            raw_sda_dir, paste(missing_tables, collapse = ", ")
+            raw_sda_directory, paste(missing_tables, collapse = ", ")
         ))
         return(NULL)
     }
@@ -657,7 +657,7 @@ derive_soil_layers_by_mukey <- function(
     mukeys = NULL,
     layers = DEFAULT_SOIL_LAYERS,
     component_mode = c("dominant", "weighted"),
-    horizon_vars = DEFAULT_HORIZON_VARIABLES
+    horizon_variables = DEFAULT_HORIZON_VARIABLES
 ) {
     component_mode <- match.arg(component_mode)
     if (is.null(raw_sda) || !is.list(raw_sda)) {
@@ -763,7 +763,7 @@ derive_soil_layers_by_mukey <- function(
     component_lookup <- match(horizon_table$cokey_chr, selected_components$cokey_chr)
     horizon_mukey_index <- match(selected_components$mukey_int[component_lookup], requested_mukeys)
     horizon_component_weight <- selected_components$component_weight[component_lookup]
-    available_variables <- intersect(horizon_vars, names(horizon_table))
+    available_variables <- intersect(horizon_variables, names(horizon_table))
 
     for (layer_name in names(layers)) {
         depth_bounds <- as.numeric(layers[[layer_name]])
@@ -820,7 +820,7 @@ attach_raw_sda_to_quarters <- function(
     quarters,
     grid_points,
     raw_sda = NULL,
-    raw_sda_dir = DEFAULT_RAW_SDA_DIR,
+    raw_sda_directory = DEFAULT_RAW_SDA_DIR,
     layers = DEFAULT_SOIL_LAYERS,
     component_mode = c("dominant", "weighted"),
     verbose = TRUE
@@ -829,7 +829,7 @@ attach_raw_sda_to_quarters <- function(
     attach_start_time <- proc.time()[["elapsed"]]
 
     if (is.null(raw_sda)) {
-        raw_sda <- load_raw_sda_tables(raw_sda_dir)
+        raw_sda <- load_raw_sda_tables(raw_sda_directory)
     }
     if (is.null(raw_sda)) {
         return(list(quarters = quarters, mukey_layers = NULL, raw_sda = NULL))
@@ -880,9 +880,9 @@ attach_gnatsgo_soils <- function(
     quarters,
     grid_points,
     overview_level = GNATSGO_DEFAULT_OVERVIEW_LEVEL,
-    cache_dir = SOILS_DEFAULT_CACHE_DIRECTORY,
+    cache_directory = SOILS_DEFAULT_CACHE_DIRECTORY,
     sda_cache_path = SOILS_DEFAULT_SDA_CACHE_PATH,
-    raw_sda_dir = DEFAULT_RAW_SDA_DIR,
+    raw_sda_directory = DEFAULT_RAW_SDA_DIR,
     soil_layers = DEFAULT_SOIL_LAYERS,
     component_mode = c("dominant", "weighted"),
     attach_raw_sda = TRUE,
@@ -939,14 +939,14 @@ attach_gnatsgo_soils <- function(
         return(list(quarters = quarters, grid_points = grid_points, stats = empty_stats))
     }
 
-    use_county_cache <- !is.null(cache_dir) && ("GEOID" %in% names(quarters))
-    if (use_county_cache) dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+    use_county_cache <- !is.null(cache_directory) && ("GEOID" %in% names(quarters))
+    if (use_county_cache) dir.create(cache_directory, recursive = TRUE, showWarnings = FALSE)
 
     if (isTRUE(verbose)) {
         message(sprintf(
             "[%s] Starting gNATSGO + NRCS SDA lookup for %s quarters (%s points)%s...",
             SOILS_CLIENT_NAME, format(quarter_count, big.mark = ","), format(point_count, big.mark = ","),
-            if (use_county_cache) sprintf(" [cache: %s]", cache_dir) else " [cache: off]"
+            if (use_county_cache) sprintf(" [cache: %s]", cache_directory) else " [cache: off]"
         ))
     }
 
@@ -987,7 +987,7 @@ attach_gnatsgo_soils <- function(
             county_point_rows <- point_rows_by_county[[county_geoid]]
             county_quarters <- quarters[county_quarter_rows, ]
             county_unit_keys <- make_unit_key(county_quarters)
-            cache_paths <- soils_cache_paths(cache_dir, county_geoid)
+            cache_paths <- soils_cache_paths(cache_directory, county_geoid)
             cache_state <- resolve_cache_state(cache_paths, force_refresh = force_refresh)
 
             if (identical(cache_state, CACHE_STATE_HIT)) {
@@ -1135,14 +1135,14 @@ attach_gnatsgo_soils <- function(
     # Optionally derive and attach multi-layer hydraulic profiles from raw SDA tables
     raw_sda_tables <- NULL
     mukey_layer_profiles <- NULL
-    if (isTRUE(attach_raw_sda) && !is.null(raw_sda_dir) && dir.exists(raw_sda_dir)) {
+    if (isTRUE(attach_raw_sda) && !is.null(raw_sda_directory) && dir.exists(raw_sda_directory)) {
         raw_attach_result <- attach_raw_sda_to_quarters(
-            quarters       = quarters,
-            grid_points    = grid_points,
-            raw_sda_dir    = raw_sda_dir,
-            layers         = soil_layers,
-            component_mode = component_mode,
-            verbose        = verbose
+            quarters          = quarters,
+            grid_points       = grid_points,
+            raw_sda_directory = raw_sda_directory,
+            layers            = soil_layers,
+            component_mode    = component_mode,
+            verbose           = verbose
         )
         quarters <- raw_attach_result$quarters
         mukey_layer_profiles <- raw_attach_result$mukey_layers

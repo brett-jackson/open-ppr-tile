@@ -92,50 +92,50 @@ SENTINEL_ACCUMULATOR_METRICS       <- c(
 )
 
 # Build the Parquet cache path for one county GEOID and Sentinel-2 epoch
-sentinel_cache_path <- function(cache_dir, county_geoid, epoch_key) {
-    file.path(cache_dir, sprintf("%s_s2_%s.parquet", county_geoid, epoch_key))
+sentinel_cache_path <- function(cache_directory, county_geoid, epoch_key) {
+    file.path(cache_directory, sprintf("%s_s2_%s.parquet", county_geoid, epoch_key))
 }
 
 # Construct a standardized `data_client` instance for Sentinel-2 L2A extraction
 create_sentinel_client <- function(
-    cache_dir = SENTINEL_DEFAULT_CACHE_DIRECTORY,
+    cache_directory = SENTINEL_DEFAULT_CACHE_DIRECTORY,
     epochs = names(SENTINEL_EPOCHS),
-    max_cloud = SENTINEL_DEFAULT_MAX_CLOUD_PERCENT
+    max_cloud_cover_percent = SENTINEL_DEFAULT_MAX_CLOUD_PERCENT
 ) {
     create_data_client(
         client_name          = SENTINEL_CLIENT_NAME,
-        cache_directory      = cache_dir,
+        cache_directory      = cache_directory,
         cache_paths_function = sentinel_cache_path,
         fetch_function       = function(
             quarters,
             grid_points,
-            w_wt_by_county = NULL,
-            counties_geom = NULL,
+            water_table_weights_by_county = NULL,
+            counties_geometry = NULL,
             force_refresh = FALSE,
             allow_unweighted = FALSE,
-            allow_missing_elev = FALSE,
+            allow_missing_elevation = FALSE,
             verbose = TRUE
         ) {
             extract_sentinel_features(
-                quarters           = quarters,
-                grid_points        = grid_points,
-                w_wt_by_county     = w_wt_by_county,
-                counties_geom      = counties_geom,
-                epochs             = epochs,
-                max_cloud          = max_cloud,
-                cache_dir          = cache_dir,
-                force_refresh      = force_refresh,
-                allow_unweighted   = allow_unweighted,
-                allow_missing_elev = allow_missing_elev,
-                verbose            = verbose
+                quarters                      = quarters,
+                grid_points                   = grid_points,
+                water_table_weights_by_county = water_table_weights_by_county,
+                counties_geometry             = counties_geometry,
+                epochs                        = epochs,
+                max_cloud_cover_percent       = max_cloud_cover_percent,
+                cache_directory               = cache_directory,
+                force_refresh                 = force_refresh,
+                allow_unweighted              = allow_unweighted,
+                allow_missing_elevation       = allow_missing_elevation,
+                verbose                       = verbose
             )
         },
-        load_cache_function  = function(geoids = NULL, strict = FALSE) {
+        load_cache_function  = function(county_geoids = NULL, strict = FALSE) {
             load_sentinel_cache(
-                cache_dir = cache_dir,
-                geoids    = geoids,
-                epochs    = epochs,
-                strict    = strict
+                cache_directory = cache_directory,
+                county_geoids   = county_geoids,
+                epochs          = epochs,
+                strict          = strict
             )
         }
     )
@@ -143,10 +143,10 @@ create_sentinel_client <- function(
 
 # Query and select budgeted Sentinel-2 L2A scenes for one county and epoch
 query_sentinel_epoch_items <- function(
-    county_geom_5070,
+    county_geometry_albers_5070,
     epoch_key,
-    w_wt_by_date = NULL,
-    max_cloud = SENTINEL_DEFAULT_MAX_CLOUD_PERCENT,
+    water_table_weights_by_date = NULL,
+    max_cloud_cover_percent = SENTINEL_DEFAULT_MAX_CLOUD_PERCENT,
     verbose = FALSE
 ) {
     epoch_config <- SENTINEL_EPOCHS[[as.character(epoch_key)]]
@@ -155,7 +155,7 @@ query_sentinel_epoch_items <- function(
     }
 
     # Query Planetary Computer STAC year by year across the April-August window
-    bbox_vector <- compute_wgs84_bbox_vector(county_geom_5070)
+    bbox_vector <- compute_wgs84_bbox_vector(county_geometry_albers_5070)
     collected_features <- list()
 
     for (calendar_year in epoch_config$years) {
@@ -169,7 +169,7 @@ query_sentinel_epoch_items <- function(
             bbox_vector     = bbox_vector,
             datetime_range  = datetime_range,
             extended_query_function = function(search_request) {
-                ext_query(search_request, "eo:cloud_cover" < max_cloud)
+                ext_query(search_request, "eo:cloud_cover" < max_cloud_cover_percent)
             }
         )
         if (length(year_collection$features) > 0L) {
@@ -242,7 +242,7 @@ query_sentinel_epoch_items <- function(
     footprint_by_tile <- build_stac_tile_footprints(valid_features, tile_keys, unique_tile_keys)
     selected_tile_keys <- greedy_min_cover(
         geometry_by_tile_key        = footprint_by_tile,
-        county_geometry_albers_5070 = county_geom_5070,
+        county_geometry_albers_5070 = county_geometry_albers_5070,
         min_remaining_fraction      = SENTINEL_COVER_MIN_REMAINING_FRAC
     )
     if (length(selected_tile_keys) == 0L) selected_tile_keys <- unique_tile_keys
@@ -279,7 +279,7 @@ query_sentinel_epoch_items <- function(
         tile_baselines <- vapply(metadata_records[tile_feature_indices], `[[`, numeric(1), "processing_baseline")
         tile_weights <- vapply(
             tile_dates,
-            function(date_iso_string) lookup_water_table_weight(w_wt_by_date, date_iso_string),
+            function(date_iso_string) lookup_water_table_weight(water_table_weights_by_date, date_iso_string),
             numeric(1),
             USE.NAMES = FALSE
         )
@@ -455,29 +455,29 @@ sample_sentinel_scene_indices <- function(
 extract_sentinel_epoch <- function(
     quarters,
     grid_points,
-    county_geom_5070,
+    county_geometry_albers_5070,
     epoch_key,
-    w_wt_by_date = NULL,
-    max_cloud = SENTINEL_DEFAULT_MAX_CLOUD_PERCENT,
+    water_table_weights_by_date = NULL,
+    max_cloud_cover_percent = SENTINEL_DEFAULT_MAX_CLOUD_PERCENT,
     verbose = FALSE
 ) {
     quarter_count <- nrow(quarters)
     point_count <- nrow(grid_points)
 
-    if (quarter_count == 0L || point_count == 0L || is.null(county_geom_5070)) {
+    if (quarter_count == 0L || point_count == 0L || is.null(county_geometry_albers_5070)) {
         empty_table <- build_empty_sentinel_epoch_table(quarters, epoch_key)
-        return(list(df = empty_table, features_table = empty_table, scenes_used = 0L))
+        return(list(features_table = empty_table, scenes_used = 0L))
     }
 
     # Prepare stencil indices and select budgeted spring + summer scenes
     points_albers_5070 <- extract_points_albers_5070(grid_points)
     stencil_index <- build_stencil_elevation_index(grid_points, quarter_count)
     selected_scenes <- query_sentinel_epoch_items(
-        county_geom_5070 = county_geom_5070,
-        epoch_key        = epoch_key,
-        w_wt_by_date     = w_wt_by_date,
-        max_cloud        = max_cloud,
-        verbose          = verbose
+        county_geometry_albers_5070 = county_geometry_albers_5070,
+        epoch_key                   = epoch_key,
+        water_table_weights_by_date = water_table_weights_by_date,
+        max_cloud_cover_percent     = max_cloud_cover_percent,
+        verbose                     = verbose
     )
 
     crs_coordinate_cache <- list()
@@ -581,19 +581,19 @@ extract_sentinel_epoch <- function(
     }
     features_table$has_s2 <- is.finite(features_table$s2w_spr_s2_str) | is.finite(features_table$s2w_sum_s2_str)
 
-    list(df = features_table, features_table = features_table, scenes_used = scenes_used_count)
+    list(features_table = features_table, scenes_used = scenes_used_count)
 }
 
 # Load cached per-county x per-epoch Sentinel-2 Parquets directly from disk
 load_sentinel_cache <- function(
-    cache_dir = SENTINEL_DEFAULT_CACHE_DIRECTORY,
-    geoids = NULL,
+    cache_directory = SENTINEL_DEFAULT_CACHE_DIRECTORY,
+    county_geoids = NULL,
     epochs = names(SENTINEL_EPOCHS),
     strict = FALSE
 ) {
     load_epoch_county_cache(
-        cache_directory     = cache_dir,
-        county_geoids       = geoids,
+        cache_directory     = cache_directory,
+        county_geoids       = county_geoids,
         epoch_keys          = epochs,
         file_suffix_pattern = SENTINEL_CACHE_FILE_PATTERN,
         cache_path_function = sentinel_cache_path,
@@ -606,14 +606,14 @@ load_sentinel_cache <- function(
 extract_sentinel_features <- function(
     quarters,
     grid_points,
-    w_wt_by_county = NULL,
-    counties_geom = NULL,
+    water_table_weights_by_county = NULL,
+    counties_geometry = NULL,
     epochs = names(SENTINEL_EPOCHS),
-    max_cloud = SENTINEL_DEFAULT_MAX_CLOUD_PERCENT,
-    cache_dir = SENTINEL_DEFAULT_CACHE_DIRECTORY,
+    max_cloud_cover_percent = SENTINEL_DEFAULT_MAX_CLOUD_PERCENT,
+    cache_directory = SENTINEL_DEFAULT_CACHE_DIRECTORY,
     force_refresh = FALSE,
     allow_unweighted = FALSE,
-    allow_missing_elev = FALSE,
+    allow_missing_elevation = FALSE,
     verbose = TRUE
 ) {
     run_satellite_epoch_client(
@@ -621,10 +621,10 @@ extract_sentinel_features <- function(
         valid_epoch_keys              = names(SENTINEL_EPOCHS),
         quarters                      = quarters,
         grid_points                   = grid_points,
-        water_table_weights_by_county = w_wt_by_county,
-        counties_geometry             = counties_geom,
+        water_table_weights_by_county = water_table_weights_by_county,
+        counties_geometry             = counties_geometry,
         epoch_keys                    = epochs,
-        cache_directory               = cache_dir,
+        cache_directory               = cache_directory,
         cache_path_function           = sentinel_cache_path,
         extract_epoch_function        = function(
             quarters,
@@ -635,13 +635,13 @@ extract_sentinel_features <- function(
             verbose_epoch
         ) {
             extract_sentinel_epoch(
-                quarters         = quarters,
-                grid_points      = grid_points,
-                county_geom_5070 = county_geometry_albers_5070,
-                epoch_key        = epoch_key,
-                w_wt_by_date     = water_table_weights_by_date,
-                max_cloud        = max_cloud,
-                verbose          = verbose_epoch
+                quarters                    = quarters,
+                grid_points                 = grid_points,
+                county_geometry_albers_5070 = county_geometry_albers_5070,
+                epoch_key                   = epoch_key,
+                water_table_weights_by_date = water_table_weights_by_date,
+                max_cloud_cover_percent     = max_cloud_cover_percent,
+                verbose                     = verbose_epoch
             )
         },
         coverage_flag_column    = "has_s2",
@@ -649,7 +649,7 @@ extract_sentinel_features <- function(
         weight_column_label     = "s2w_*",
         force_refresh           = force_refresh,
         allow_unweighted        = allow_unweighted,
-        allow_missing_elevation = allow_missing_elev,
+        allow_missing_elevation = allow_missing_elevation,
         verbose                 = verbose
     )
 }

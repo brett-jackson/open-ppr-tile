@@ -97,52 +97,52 @@ LANDSAT_LST_MAX_VALID_KELVIN       <- 340.0
 LANDSAT_ACCUMULATOR_METRICS        <- c("lst_k", "ndvi", "str_idx", "low_high_lst", "low_high_ndvi")
 
 # Build the Parquet cache path for one county GEOID and Landsat epoch
-landsat_cache_path <- function(cache_dir, county_geoid, epoch_key) {
-    file.path(cache_dir, sprintf("%s_ls_%s.parquet", county_geoid, epoch_key))
+landsat_cache_path <- function(cache_directory, county_geoid, epoch_key) {
+    file.path(cache_directory, sprintf("%s_ls_%s.parquet", county_geoid, epoch_key))
 }
 
 # Construct a standardized `data_client` instance for multi-epoch Landsat extraction
 create_landsat_client <- function(
-    cache_dir = LANDSAT_DEFAULT_CACHE_DIRECTORY,
+    cache_directory = LANDSAT_DEFAULT_CACHE_DIRECTORY,
     epochs = names(LANDSAT_EPOCHS),
     overview_level = LANDSAT_DEFAULT_OVERVIEW_LEVEL,
-    max_cloud = LANDSAT_DEFAULT_MAX_CLOUD_PERCENT
+    max_cloud_cover_percent = LANDSAT_DEFAULT_MAX_CLOUD_PERCENT
 ) {
     create_data_client(
         client_name          = LANDSAT_CLIENT_NAME,
-        cache_directory      = cache_dir,
+        cache_directory      = cache_directory,
         cache_paths_function = landsat_cache_path,
         fetch_function       = function(
             quarters,
             grid_points,
-            w_wt_by_county = NULL,
-            counties_geom = NULL,
+            water_table_weights_by_county = NULL,
+            counties_geometry = NULL,
             force_refresh = FALSE,
             allow_unweighted = FALSE,
-            allow_missing_elev = FALSE,
+            allow_missing_elevation = FALSE,
             verbose = TRUE
         ) {
             extract_landsat_features(
-                quarters           = quarters,
-                grid_points        = grid_points,
-                w_wt_by_county     = w_wt_by_county,
-                counties_geom      = counties_geom,
-                epochs             = epochs,
-                overview_level     = overview_level,
-                max_cloud          = max_cloud,
-                cache_dir          = cache_dir,
-                force_refresh      = force_refresh,
-                allow_unweighted   = allow_unweighted,
-                allow_missing_elev = allow_missing_elev,
-                verbose            = verbose
+                quarters                      = quarters,
+                grid_points                   = grid_points,
+                water_table_weights_by_county = water_table_weights_by_county,
+                counties_geometry             = counties_geometry,
+                epochs                        = epochs,
+                overview_level                = overview_level,
+                max_cloud_cover_percent       = max_cloud_cover_percent,
+                cache_directory               = cache_directory,
+                force_refresh                 = force_refresh,
+                allow_unweighted              = allow_unweighted,
+                allow_missing_elevation       = allow_missing_elevation,
+                verbose                       = verbose
             )
         },
-        load_cache_function  = function(geoids = NULL, strict = FALSE) {
+        load_cache_function  = function(county_geoids = NULL, strict = FALSE) {
             load_landsat_cache(
-                cache_dir = cache_dir,
-                geoids    = geoids,
-                epochs    = epochs,
-                strict    = strict
+                cache_directory = cache_directory,
+                county_geoids   = county_geoids,
+                epochs          = epochs,
+                strict          = strict
             )
         }
     )
@@ -150,10 +150,10 @@ create_landsat_client <- function(
 
 # Query and select budgeted Landsat C2 L2 scenes for one county and one epoch
 query_landsat_epoch_items <- function(
-    county_geom_5070,
+    county_geometry_albers_5070,
     epoch_key,
-    w_wt_by_date = NULL,
-    max_cloud = LANDSAT_DEFAULT_MAX_CLOUD_PERCENT,
+    water_table_weights_by_date = NULL,
+    max_cloud_cover_percent = LANDSAT_DEFAULT_MAX_CLOUD_PERCENT,
     verbose = FALSE
 ) {
     epoch_config <- LANDSAT_EPOCHS[[as.character(epoch_key)]]
@@ -162,7 +162,7 @@ query_landsat_epoch_items <- function(
     }
 
     # Query Planetary Computer STAC year by year across the April-August window
-    bbox_vector <- compute_wgs84_bbox_vector(county_geom_5070)
+    bbox_vector <- compute_wgs84_bbox_vector(county_geometry_albers_5070)
     allowed_platforms <- epoch_config$platforms
     collected_features <- list()
 
@@ -179,7 +179,7 @@ query_landsat_epoch_items <- function(
             extended_query_function = function(search_request) {
                 ext_query(
                     search_request,
-                    "eo:cloud_cover" < max_cloud,
+                    "eo:cloud_cover" < max_cloud_cover_percent,
                     "platform" %in% allowed_platforms
                 )
             }
@@ -217,7 +217,7 @@ query_landsat_epoch_items <- function(
     )
     selected_path_rows <- greedy_min_cover(
         geometry_by_tile_key        = footprint_by_path_row,
-        county_geometry_albers_5070 = county_geom_5070,
+        county_geometry_albers_5070 = county_geometry_albers_5070,
         min_remaining_fraction      = LANDSAT_COVER_MIN_REMAINING_FRAC,
         overlap_bonus_fraction      = LANDSAT_COVER_OVERLAP_BONUS_FRAC
     )
@@ -257,7 +257,7 @@ query_landsat_epoch_items <- function(
                 cloud_cover_percent <- LANDSAT_MISSING_CLOUD_FALLBACK
             }
             platform_name <- tolower(as.character(feature$properties$platform))
-            water_table_weight <- lookup_water_table_weight(w_wt_by_date, date_iso_string)
+            water_table_weight <- lookup_water_table_weight(water_table_weights_by_date, date_iso_string)
             platform_penalty <- if (identical(platform_name, "landsat-7")) LANDSAT_SEVEN_RANK_PENALTY else 0.0
             rank_score <- cloud_cover_percent +
                 platform_penalty -
@@ -429,33 +429,30 @@ sample_landsat_scene_indices <- function(
 extract_landsat_epoch <- function(
     quarters,
     grid_points,
-    county_geom_5070,
+    county_geometry_albers_5070,
     epoch_key,
-    w_wt_by_date = NULL,
+    water_table_weights_by_date = NULL,
     overview_level = LANDSAT_DEFAULT_OVERVIEW_LEVEL,
-    max_cloud = LANDSAT_DEFAULT_MAX_CLOUD_PERCENT,
+    max_cloud_cover_percent = LANDSAT_DEFAULT_MAX_CLOUD_PERCENT,
     verbose = FALSE
 ) {
     quarter_count <- nrow(quarters)
     point_count <- nrow(grid_points)
 
-    if (quarter_count == 0L || point_count == 0L || is.null(county_geom_5070)) {
-        return(list(
-            df             = build_empty_landsat_epoch_table(quarters, epoch_key),
-            features_table = build_empty_landsat_epoch_table(quarters, epoch_key),
-            scenes_used    = 0L
-        ))
+    if (quarter_count == 0L || point_count == 0L || is.null(county_geometry_albers_5070)) {
+        empty_table <- build_empty_landsat_epoch_table(quarters, epoch_key)
+        return(list(features_table = empty_table, scenes_used = 0L))
     }
 
     # Prepare stencil indices and select budgeted spring + summer scenes
     points_albers_5070 <- extract_points_albers_5070(grid_points)
     stencil_index <- build_stencil_elevation_index(grid_points, quarter_count)
     selected_scenes <- query_landsat_epoch_items(
-        county_geom_5070 = county_geom_5070,
-        epoch_key        = epoch_key,
-        w_wt_by_date     = w_wt_by_date,
-        max_cloud        = max_cloud,
-        verbose          = verbose
+        county_geometry_albers_5070 = county_geometry_albers_5070,
+        epoch_key                   = epoch_key,
+        water_table_weights_by_date = water_table_weights_by_date,
+        max_cloud_cover_percent     = max_cloud_cover_percent,
+        verbose                     = verbose
     )
 
     crs_coordinate_cache <- list()
@@ -559,19 +556,19 @@ extract_landsat_epoch <- function(
     features_table$lsw_sum_low_high_ndvi <- finalize_weighted_metric(summer_accumulator, "low_high_ndvi")
     features_table$has_ls <- is.finite(features_table$lsw_spr_lst_k) | is.finite(features_table$lsw_sum_lst_k)
 
-    list(df = features_table, features_table = features_table, scenes_used = scenes_used_count)
+    list(features_table = features_table, scenes_used = scenes_used_count)
 }
 
 # Load cached per-county x per-epoch Landsat Parquets directly from disk
 load_landsat_cache <- function(
-    cache_dir = LANDSAT_DEFAULT_CACHE_DIRECTORY,
-    geoids = NULL,
+    cache_directory = LANDSAT_DEFAULT_CACHE_DIRECTORY,
+    county_geoids = NULL,
     epochs = names(LANDSAT_EPOCHS),
     strict = FALSE
 ) {
     load_epoch_county_cache(
-        cache_directory     = cache_dir,
-        county_geoids       = geoids,
+        cache_directory     = cache_directory,
+        county_geoids       = county_geoids,
         epoch_keys          = epochs,
         file_suffix_pattern = LANDSAT_CACHE_FILE_PATTERN,
         cache_path_function = landsat_cache_path,
@@ -584,15 +581,15 @@ load_landsat_cache <- function(
 extract_landsat_features <- function(
     quarters,
     grid_points,
-    w_wt_by_county = NULL,
-    counties_geom = NULL,
+    water_table_weights_by_county = NULL,
+    counties_geometry = NULL,
     epochs = names(LANDSAT_EPOCHS),
     overview_level = LANDSAT_DEFAULT_OVERVIEW_LEVEL,
-    max_cloud = LANDSAT_DEFAULT_MAX_CLOUD_PERCENT,
-    cache_dir = LANDSAT_DEFAULT_CACHE_DIRECTORY,
+    max_cloud_cover_percent = LANDSAT_DEFAULT_MAX_CLOUD_PERCENT,
+    cache_directory = LANDSAT_DEFAULT_CACHE_DIRECTORY,
     force_refresh = FALSE,
     allow_unweighted = FALSE,
-    allow_missing_elev = FALSE,
+    allow_missing_elevation = FALSE,
     verbose = TRUE
 ) {
     run_satellite_epoch_client(
@@ -600,10 +597,10 @@ extract_landsat_features <- function(
         valid_epoch_keys              = names(LANDSAT_EPOCHS),
         quarters                      = quarters,
         grid_points                   = grid_points,
-        water_table_weights_by_county = w_wt_by_county,
-        counties_geometry             = counties_geom,
+        water_table_weights_by_county = water_table_weights_by_county,
+        counties_geometry             = counties_geometry,
         epoch_keys                    = epochs,
-        cache_directory               = cache_dir,
+        cache_directory               = cache_directory,
         cache_path_function           = landsat_cache_path,
         extract_epoch_function        = function(
             quarters,
@@ -614,14 +611,14 @@ extract_landsat_features <- function(
             verbose_epoch
         ) {
             extract_landsat_epoch(
-                quarters         = quarters,
-                grid_points      = grid_points,
-                county_geom_5070 = county_geometry_albers_5070,
-                epoch_key        = epoch_key,
-                w_wt_by_date     = water_table_weights_by_date,
-                overview_level   = overview_level,
-                max_cloud        = max_cloud,
-                verbose          = verbose_epoch
+                quarters                    = quarters,
+                grid_points                 = grid_points,
+                county_geometry_albers_5070 = county_geometry_albers_5070,
+                epoch_key                   = epoch_key,
+                water_table_weights_by_date = water_table_weights_by_date,
+                overview_level              = overview_level,
+                max_cloud_cover_percent     = max_cloud_cover_percent,
+                verbose                     = verbose_epoch
             )
         },
         coverage_flag_column    = "has_ls",
@@ -629,7 +626,7 @@ extract_landsat_features <- function(
         weight_column_label     = "lsw_*",
         force_refresh           = force_refresh,
         allow_unweighted        = allow_unweighted,
-        allow_missing_elevation = allow_missing_elev,
+        allow_missing_elevation = allow_missing_elevation,
         verbose                 = verbose
     )
 }

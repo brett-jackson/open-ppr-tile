@@ -64,36 +64,36 @@ TERRAIN_LOW_QUANTILE_PROBABILITY   <- 0.10
 TERRAIN_HIGH_QUANTILE_PROBABILITY  <- 0.90
 
 # Build paired quarter and point Parquet cache paths for one county GEOID
-terrain_cache_paths <- function(cache_dir, county_geoid) {
+terrain_cache_paths <- function(cache_directory, county_geoid) {
     list(
-        quarters = file.path(cache_dir, paste0(county_geoid, "_terrain_quarters.parquet")),
-        points   = file.path(cache_dir, paste0(county_geoid, "_terrain_points.parquet"))
+        quarters = file.path(cache_directory, paste0(county_geoid, "_terrain_quarters.parquet")),
+        points   = file.path(cache_directory, paste0(county_geoid, "_terrain_points.parquet"))
     )
 }
 
 # Construct a standardized `data_client` instance for USGS 3DEP terrain features
 create_terrain_3dep_client <- function(
-    cache_dir = TERRAIN_DEFAULT_CACHE_DIRECTORY,
+    cache_directory = TERRAIN_DEFAULT_CACHE_DIRECTORY,
     overview_level = TERRAIN_DEFAULT_OVERVIEW_LEVEL,
-    pad_px = TERRAIN_DEFAULT_WINDOW_PAD_PIXELS
+    window_pad_pixels = TERRAIN_DEFAULT_WINDOW_PAD_PIXELS
 ) {
     create_data_client(
         client_name          = TERRAIN_CLIENT_NAME,
-        cache_directory      = cache_dir,
+        cache_directory      = cache_directory,
         cache_paths_function = terrain_cache_paths,
         fetch_function       = function(quarters, grid_points, force_refresh = FALSE, verbose = TRUE) {
             attach_3dep_terrain(
-                quarters       = quarters,
-                grid_points    = grid_points,
-                overview_level = overview_level,
-                pad_px         = pad_px,
-                cache_dir      = cache_dir,
-                force_refresh  = force_refresh,
-                verbose        = verbose
+                quarters          = quarters,
+                grid_points       = grid_points,
+                overview_level    = overview_level,
+                window_pad_pixels = window_pad_pixels,
+                cache_directory   = cache_directory,
+                force_refresh     = force_refresh,
+                verbose           = verbose
             )
         },
-        load_cache_function  = function(geoids = NULL) {
-            load_terrain_cache(cache_dir = cache_dir, geoids = geoids)
+        load_cache_function  = function(county_geoids = NULL) {
+            load_terrain_cache(cache_directory = cache_directory, county_geoids = county_geoids)
         }
     )
 }
@@ -299,7 +299,7 @@ attach_terrain_batch <- function(
     quarters,
     grid_points,
     overview_level = TERRAIN_DEFAULT_OVERVIEW_LEVEL,
-    pad_px = TERRAIN_DEFAULT_WINDOW_PAD_PIXELS,
+    window_pad_pixels = TERRAIN_DEFAULT_WINDOW_PAD_PIXELS,
     verbose = TRUE
 ) {
     quarter_count <- nrow(quarters)
@@ -400,8 +400,8 @@ attach_terrain_batch <- function(
                     )
                     crop_window <- compute_padded_crop_extent(
                         combined_x, combined_y, raster_extent,
-                        pad_x = pad_px * pixel_resolution_x,
-                        pad_y = pad_px * pixel_resolution_y
+                        pad_x = window_pad_pixels * pixel_resolution_x,
+                        pad_y = window_pad_pixels * pixel_resolution_y
                     )
                     cropped_dem_raster <- crop(raster_layer, crop_window)
 
@@ -600,12 +600,12 @@ attach_terrain_batch <- function(
 
 # Load cached per-county 3DEP terrain Parquet tables directly from disk
 load_terrain_cache <- function(
-    cache_dir = TERRAIN_DEFAULT_CACHE_DIRECTORY,
-    geoids = NULL
+    cache_directory = TERRAIN_DEFAULT_CACHE_DIRECTORY,
+    county_geoids = NULL
 ) {
     load_paired_county_cache(
-        cache_directory       = cache_dir,
-        county_geoids         = geoids,
+        cache_directory       = cache_directory,
+        county_geoids         = county_geoids,
         quarters_file_pattern = TERRAIN_CACHE_QUARTERS_PATTERN,
         cache_paths_function  = terrain_cache_paths,
         client_label          = TERRAIN_CLIENT_NAME
@@ -617,8 +617,8 @@ attach_3dep_terrain <- function(
     quarters,
     grid_points,
     overview_level = TERRAIN_DEFAULT_OVERVIEW_LEVEL,
-    pad_px = TERRAIN_DEFAULT_WINDOW_PAD_PIXELS,
-    cache_dir = TERRAIN_DEFAULT_CACHE_DIRECTORY,
+    window_pad_pixels = TERRAIN_DEFAULT_WINDOW_PAD_PIXELS,
+    cache_directory = TERRAIN_DEFAULT_CACHE_DIRECTORY,
     force_refresh = FALSE,
     verbose = TRUE
 ) {
@@ -654,14 +654,14 @@ attach_3dep_terrain <- function(
         ))
     }
 
-    use_county_cache <- !is.null(cache_dir) && ("GEOID" %in% names(quarters))
-    if (use_county_cache) dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+    use_county_cache <- !is.null(cache_directory) && ("GEOID" %in% names(quarters))
+    if (use_county_cache) dir.create(cache_directory, recursive = TRUE, showWarnings = FALSE)
 
     if (isTRUE(verbose)) {
         message(sprintf(
             "[%s] Starting local-window terrain extraction for %s quarters (%s points)%s...",
             TERRAIN_CLIENT_NAME, format(quarter_count, big.mark = ","), format(point_count, big.mark = ","),
-            if (use_county_cache) sprintf(" [cache: %s]", cache_dir) else " [cache: off]"
+            if (use_county_cache) sprintf(" [cache: %s]", cache_directory) else " [cache: off]"
         ))
     }
 
@@ -696,7 +696,7 @@ attach_3dep_terrain <- function(
             county_point_rows <- point_rows_by_county[[county_geoid]]
             county_quarters <- quarters[county_quarter_rows, ]
             county_unit_keys <- make_unit_key(county_quarters)
-            cache_paths <- terrain_cache_paths(cache_dir, county_geoid)
+            cache_paths <- terrain_cache_paths(cache_directory, county_geoid)
             cache_state <- resolve_cache_state(cache_paths, force_refresh = force_refresh)
 
             if (identical(cache_state, CACHE_STATE_HIT)) {
@@ -739,11 +739,11 @@ attach_3dep_terrain <- function(
                 }
 
                 batch_result <- attach_terrain_batch(
-                    quarters       = county_quarters,
-                    grid_points    = county_points_subset,
-                    overview_level = overview_level,
-                    pad_px         = pad_px,
-                    verbose        = isTRUE(verbose) && (county_count == 1L)
+                    quarters          = county_quarters,
+                    grid_points       = county_points_subset,
+                    overview_level    = overview_level,
+                    window_pad_pixels = window_pad_pixels,
+                    verbose           = isTRUE(verbose) && (county_count == 1L)
                 )
                 county_quarters_result <- batch_result$quarters_terrain
                 county_points_result <- batch_result$points_terrain
@@ -782,11 +782,11 @@ attach_3dep_terrain <- function(
     } else {
         # Run a single uncached batch across all supplied quarters and points
         batch_result <- attach_terrain_batch(
-            quarters       = quarters,
-            grid_points    = grid_points,
-            overview_level = overview_level,
-            pad_px         = pad_px,
-            verbose        = verbose
+            quarters          = quarters,
+            grid_points       = grid_points,
+            overview_level    = overview_level,
+            window_pad_pixels = window_pad_pixels,
+            verbose           = verbose
         )
         total_terrain_seconds <- batch_result$terrain_sec
         queried_county_count <- if ("GEOID" %in% names(quarters)) length(unique(quarters$GEOID)) else 1L
