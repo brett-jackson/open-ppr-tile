@@ -30,18 +30,30 @@
 #define ENUM_FIELD_NAME_STATES            "states"
 
 /* --- Single-Column Simulation Output Layout --- */
-#define SIMULATE_RESULT_FIELD_COUNT       5
+#define SIMULATE_RESULT_FIELD_COUNT       11
 #define SIMULATE_SLOT_ZONE_ONE_MOISTURE   0
 #define SIMULATE_SLOT_ZONE_TWO_MOISTURE   1
 #define SIMULATE_SLOT_WATER_TABLE_DEPTH   2
 #define SIMULATE_SLOT_SNOW_WATER_EQ       3
 #define SIMULATE_SLOT_CROP_COEFFICIENT    4
-#define SIMULATE_RESULT_PROTECT_COUNT     7
+#define SIMULATE_SLOT_SURFACE_WATER       5
+#define SIMULATE_SLOT_TILE_FLOW           6
+#define SIMULATE_SLOT_DEEP_PERCOLATION    7
+#define SIMULATE_SLOT_EVAPORATION_LOSS    8
+#define SIMULATE_SLOT_TRANSPIRATION_LOSS  9
+#define SIMULATE_SLOT_SURFACE_RUNOFF      10
+#define SIMULATE_RESULT_PROTECT_COUNT     13
 #define SIMULATE_FIELD_ZONE_ONE_MOISTURE  "zone_one_moisture"
 #define SIMULATE_FIELD_ZONE_TWO_MOISTURE  "zone_two_moisture"
 #define SIMULATE_FIELD_WATER_TABLE_DEPTH  "water_table_depth_meters"
 #define SIMULATE_FIELD_SNOW_WATER_EQ      "snow_water_equivalent_mm"
 #define SIMULATE_FIELD_CROP_COEFFICIENT   "crop_coefficient"
+#define SIMULATE_FIELD_SURFACE_WATER      "surface_water_mm"
+#define SIMULATE_FIELD_TILE_FLOW          "tile_flow_mm"
+#define SIMULATE_FIELD_DEEP_PERCOLATION   "deep_percolation_mm"
+#define SIMULATE_FIELD_EVAPORATION_LOSS   "evaporation_loss_mm"
+#define SIMULATE_FIELD_TRANSPIRATION_LOSS "transpiration_loss_mm"
+#define SIMULATE_FIELD_SURFACE_RUNOFF     "surface_runoff_mm"
 
 /* --- Paired Tiled vs. Undrained Timeline Output Layout --- */
 #define TIMELINE_RESULT_FIELD_COUNT       2
@@ -222,7 +234,9 @@ SEXP c_get_enum_constants(void)
  * Run a daily single-column water-balance simulation (tiled or untiled) with
  * caller-supplied tile geometry and initial soil moisture.
  * Returns a named R list: zone_one_moisture, zone_two_moisture,
- * water_table_depth_meters, snow_water_equivalent_mm, crop_coefficient.
+ * water_table_depth_meters, snow_water_equivalent_mm, crop_coefficient,
+ * surface_water_mm, tile_flow_mm, deep_percolation_mm, evaporation_loss_mm,
+ * transpiration_loss_mm, surface_runoff_mm.
  */
 SEXP c_simulate_column(
     SEXP precipitation_mm_sexp,
@@ -290,18 +304,30 @@ SEXP c_simulate_column(
     calibration_factors model_calibration_factors;
     initialize_calibration_factors_from_r(calibration_factors_sexp, &model_calibration_factors);
 
-    /* Allocate protected R output vectors for daily diagnostic time series */
+    /* Allocate protected R output vectors for daily states and inspection fluxes */
     SEXP zone_one_moisture_sexp     = PROTECT(allocVector(REALSXP, day_count));
     SEXP zone_two_moisture_sexp     = PROTECT(allocVector(REALSXP, day_count));
     SEXP water_table_depth_m_sexp   = PROTECT(allocVector(REALSXP, day_count));
     SEXP snow_water_eq_mm_sexp      = PROTECT(allocVector(REALSXP, day_count));
     SEXP crop_coefficient_sexp      = PROTECT(allocVector(REALSXP, day_count));
+    SEXP surface_water_mm_sexp      = PROTECT(allocVector(REALSXP, day_count));
+    SEXP tile_flow_mm_sexp          = PROTECT(allocVector(REALSXP, day_count));
+    SEXP deep_percolation_mm_sexp   = PROTECT(allocVector(REALSXP, day_count));
+    SEXP evaporation_loss_mm_sexp   = PROTECT(allocVector(REALSXP, day_count));
+    SEXP transpiration_loss_mm_sexp = PROTECT(allocVector(REALSXP, day_count));
+    SEXP surface_runoff_mm_sexp     = PROTECT(allocVector(REALSXP, day_count));
 
-    double * zone_one_moisture_out   = REAL(zone_one_moisture_sexp);
-    double * zone_two_moisture_out   = REAL(zone_two_moisture_sexp);
-    double * water_table_depth_m_out = REAL(water_table_depth_m_sexp);
-    double * snow_water_eq_mm_out    = REAL(snow_water_eq_mm_sexp);
-    double * crop_coefficient_out    = REAL(crop_coefficient_sexp);
+    double * zone_one_moisture_out     = REAL(zone_one_moisture_sexp);
+    double * zone_two_moisture_out     = REAL(zone_two_moisture_sexp);
+    double * water_table_depth_m_out   = REAL(water_table_depth_m_sexp);
+    double * snow_water_eq_mm_out      = REAL(snow_water_eq_mm_sexp);
+    double * crop_coefficient_out      = REAL(crop_coefficient_sexp);
+    double * surface_water_mm_out      = REAL(surface_water_mm_sexp);
+    double * tile_flow_mm_out          = REAL(tile_flow_mm_sexp);
+    double * deep_percolation_mm_out   = REAL(deep_percolation_mm_sexp);
+    double * evaporation_loss_mm_out   = REAL(evaporation_loss_mm_sexp);
+    double * transpiration_loss_mm_out = REAL(transpiration_loss_mm_sexp);
+    double * surface_runoff_mm_out     = REAL(surface_runoff_mm_sexp);
 
     /* Precompute zone thicknesses in millimeters to convert storage to volumetric moisture */
     double zone_one_thickness_mm = (double)(
@@ -311,7 +337,8 @@ SEXP c_simulate_column(
         zone_params.lower_depth_mm[ZONE_2_INDEX] - zone_params.upper_depth_mm[ZONE_2_INDEX]
     );
 
-    /* Step the hydrology engine forward one day at a time and record outputs */
+    /* Step the hydrology engine forward one day at a time and record states & fluxes */
+    inspection_vals daily_inspection_vals;
     for (int day_index = 0; day_index < day_count; day_index++) {
         environ_update daily_forcing = {
             .precip_mm     = precipitation_mm_values[day_index],
@@ -326,33 +353,52 @@ SEXP c_simulate_column(
             &daily_forcing,
             &drainage_geometry,
             &locality,
-            &model_calibration_factors
+            &model_calibration_factors,
+            &daily_inspection_vals
         );
 
-        zone_one_moisture_out[day_index]   = soil_state.zone_water_mm[ZONE_1_INDEX] / zone_one_thickness_mm;
-        zone_two_moisture_out[day_index]   = soil_state.zone_water_mm[ZONE_2_INDEX] / zone_two_thickness_mm;
-        water_table_depth_m_out[day_index] = get_water_table_depth_mm(&soil_state, NULL) / MM_PER_M;
-        snow_water_eq_mm_out[day_index]    = soil_state.snow_water_eq_mm;
-        crop_coefficient_out[day_index]    = kc_interp(
+        zone_one_moisture_out[day_index]     = soil_state.zone_water_mm[ZONE_1_INDEX] / zone_one_thickness_mm;
+        zone_two_moisture_out[day_index]     = soil_state.zone_water_mm[ZONE_2_INDEX] / zone_two_thickness_mm;
+        water_table_depth_m_out[day_index]   = get_water_table_depth_mm(&soil_state, NULL) / MM_PER_M;
+        snow_water_eq_mm_out[day_index]      = soil_state.snow_water_eq_mm;
+        crop_coefficient_out[day_index]      = kc_interp(
             locality.state, daily_forcing.crop, daily_forcing.day_of_year
         );
+        surface_water_mm_out[day_index]      = soil_state.surface_water_mm;
+        tile_flow_mm_out[day_index]          = daily_inspection_vals.tile_flow_mm;
+        deep_percolation_mm_out[day_index]   = daily_inspection_vals.deep_perc_mm;
+        evaporation_loss_mm_out[day_index]   = daily_inspection_vals.evap_loss_mm;
+        transpiration_loss_mm_out[day_index] = daily_inspection_vals.tran_loss_mm;
+        surface_runoff_mm_out[day_index]     = daily_inspection_vals.surf_loss_mm;
     }
 
     /* Package daily output vectors into a named R list */
     SEXP result_list  = PROTECT(allocVector(VECSXP, SIMULATE_RESULT_FIELD_COUNT));
     SEXP result_names = PROTECT(allocVector(STRSXP, SIMULATE_RESULT_FIELD_COUNT));
 
-    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_ZONE_ONE_MOISTURE, zone_one_moisture_sexp);
-    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_ZONE_TWO_MOISTURE, zone_two_moisture_sexp);
-    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_WATER_TABLE_DEPTH, water_table_depth_m_sexp);
-    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_SNOW_WATER_EQ,     snow_water_eq_mm_sexp);
-    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_CROP_COEFFICIENT,  crop_coefficient_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_ZONE_ONE_MOISTURE,  zone_one_moisture_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_ZONE_TWO_MOISTURE,  zone_two_moisture_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_WATER_TABLE_DEPTH,  water_table_depth_m_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_SNOW_WATER_EQ,      snow_water_eq_mm_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_CROP_COEFFICIENT,   crop_coefficient_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_SURFACE_WATER,      surface_water_mm_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_TILE_FLOW,          tile_flow_mm_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_DEEP_PERCOLATION,   deep_percolation_mm_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_EVAPORATION_LOSS,   evaporation_loss_mm_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_TRANSPIRATION_LOSS, transpiration_loss_mm_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_SURFACE_RUNOFF,     surface_runoff_mm_sexp);
 
-    SET_STRING_ELT(result_names, SIMULATE_SLOT_ZONE_ONE_MOISTURE, mkChar(SIMULATE_FIELD_ZONE_ONE_MOISTURE));
-    SET_STRING_ELT(result_names, SIMULATE_SLOT_ZONE_TWO_MOISTURE, mkChar(SIMULATE_FIELD_ZONE_TWO_MOISTURE));
-    SET_STRING_ELT(result_names, SIMULATE_SLOT_WATER_TABLE_DEPTH, mkChar(SIMULATE_FIELD_WATER_TABLE_DEPTH));
-    SET_STRING_ELT(result_names, SIMULATE_SLOT_SNOW_WATER_EQ,     mkChar(SIMULATE_FIELD_SNOW_WATER_EQ));
-    SET_STRING_ELT(result_names, SIMULATE_SLOT_CROP_COEFFICIENT,  mkChar(SIMULATE_FIELD_CROP_COEFFICIENT));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_ZONE_ONE_MOISTURE,  mkChar(SIMULATE_FIELD_ZONE_ONE_MOISTURE));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_ZONE_TWO_MOISTURE,  mkChar(SIMULATE_FIELD_ZONE_TWO_MOISTURE));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_WATER_TABLE_DEPTH,  mkChar(SIMULATE_FIELD_WATER_TABLE_DEPTH));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_SNOW_WATER_EQ,      mkChar(SIMULATE_FIELD_SNOW_WATER_EQ));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_CROP_COEFFICIENT,   mkChar(SIMULATE_FIELD_CROP_COEFFICIENT));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_SURFACE_WATER,      mkChar(SIMULATE_FIELD_SURFACE_WATER));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_TILE_FLOW,          mkChar(SIMULATE_FIELD_TILE_FLOW));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_DEEP_PERCOLATION,   mkChar(SIMULATE_FIELD_DEEP_PERCOLATION));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_EVAPORATION_LOSS,   mkChar(SIMULATE_FIELD_EVAPORATION_LOSS));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_TRANSPIRATION_LOSS, mkChar(SIMULATE_FIELD_TRANSPIRATION_LOSS));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_SURFACE_RUNOFF,     mkChar(SIMULATE_FIELD_SURFACE_RUNOFF));
     setAttrib(result_list, R_NamesSymbol, result_names);
 
     UNPROTECT(SIMULATE_RESULT_PROTECT_COUNT);
