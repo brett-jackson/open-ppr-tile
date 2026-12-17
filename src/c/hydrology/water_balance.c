@@ -241,8 +241,7 @@ void process_evapotranspiration(soil_column_state * soil_state, const environ_up
     const KC_ROW * kc_row      = kc_row_lookup(environ->crop);
     double h_max  = kc_row ? kc_row->max_height : 1.0; //
     double kc_mid = kc_row ? kc_row->kc_mid     : 1.15;
-    double p_depl = kc_row ? kc_row->p_depl     : 0.55;
-
+    double p_depl = (kc_row && kc_row->p_depl > FLOAT_EPS) ? kc_row->p_depl : 0.55;
     // FAO-56 (76): Exposed soil fractional kc, derived from current kc
     double kc_frac = fmax(0.0, fmin(1.0, (crop_Kc - KC_DEFAULT) / fmax(0.1, kc_mid - KC_DEFAULT)));
     double cover   = fmin(0.90, pow(kc_frac, 1.0 + 0.5 * h_max)); // Estimate fraction of exposed soil
@@ -268,8 +267,17 @@ void process_evapotranspiration(soil_column_state * soil_state, const environ_up
     double taw    = fmax(FLOAT_EPS, f_cap2 - wp_hf2) * root_f; // Total available water, modified by expected root depth
     double raw    = p_depl * taw;
     double trn_d  = fmax(0.0, f_cap2 - soil_state->zone_water_mm[1]); // Depletion from transpiration of root zone mm
-    double coef2  = (trn_d <= raw) ? 1.0 : fmax(0.0, (taw - trn_d) / fmax(FLOAT_EPS, taw - raw));
-    double t_adj  = fmin(fmax(0.0, soil_state->zone_water_mm[1] - wp_hf2), trn_max * coef2); // Adjusted transpiration from max, capped by water availability
+    double coef2  = 0.0; // RAW modifier for transpiration
+    if(trn_d <= raw) // Case where transpiration is not limited by readily available water
+    {
+        coef2 = 1.0; // Use up all transpiration potential
+    }
+    else
+    {
+        coef2 = fmax(0.0, (taw - trn_d) / fmax(FLOAT_EPS, taw - raw)); // Use up all RAW and fractional TAW
+    }
+    double root_avail = fmin(fmax(0.0, soil_state->zone_water_mm[1] - wp_hf2), fmax(0.0, taw - trn_d)); // Water available to roots, limited by water above weeping potential
+    double t_adj      = fmin(root_avail, trn_max * coef2); // Adjusted transpiration from max, capped by root availability
 
     // FINALLY remove ET for the day
     soil_state->zone_water_mm[0] -= e_adj;

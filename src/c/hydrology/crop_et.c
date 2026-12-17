@@ -486,6 +486,9 @@ double zr_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
         return ZR_DEFAULT;
     }
 
+    // Guard against 0.0 max root depth
+    if (kc_row->zr_max_m <= FLOAT_EPS) return ZR_DEFAULT;
+
     // Fallback to generic annual fractions if Table 11 had no entry (e.g., canola, pasture)
     double fL_ini  = kc_row->fL_ini;
     double fL_dev  = kc_row->fL_dev;
@@ -500,23 +503,16 @@ double zr_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
         fL_late = 0.20;
     }
 
+    // Assume root depth likely is distributed about center
+    double zr_avg = 0.5 * (kc_row->zr_min_m + kc_row->zr_max_m);
+    // Set growing season 
+    double fL_growth = fL_ini + fL_dev;
     // Find Zr interp range
-    if(doy_frac < fL_ini)
-    {
-        zr_est = kc_row->zr_min_m;
+    if (doy_frac < fL_growth && fL_growth > FLOAT_EPS) {
+        zr_est = fmin(ZR_DEFAULT + (doy_frac / fL_growth) * (zr_avg - ZR_DEFAULT), zr_avg);
+    } else {
+        zr_est = zr_avg;
     }
-    else if(doy_frac < fL_ini + fL_dev)
-    {
-        zr_est = (fL_dev > FLOAT_EPS)
-            ? fmin(kc_row->zr_min_m + (doy_frac - fL_ini) * (kc_row->zr_max_m - kc_row->zr_min_m) / fL_dev, kc_row->zr_max_m)
-            : kc_row->zr_max_m;
-    }
-    else
-    {
-        zr_est = kc_row->zr_max_m;
-    }
-    
-    
     
     return zr_est;
 }
