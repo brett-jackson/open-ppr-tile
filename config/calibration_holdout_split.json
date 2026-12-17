@@ -1,5 +1,6 @@
 {
   "AAFC_RISMA": {
+    "tiled_status": "untiled",
     "development": [
       "RISMA_MB10",
       "RISMA_MB11",
@@ -42,6 +43,7 @@
     ]
   },
   "ISUSM": {
+    "tiled_status": "untiled",
     "development": [
       "AEEI4",
       "AHDI4",
@@ -77,6 +79,7 @@
     ]
   },
   "LTAR_ECB_WQ": {
+    "tiled_status": "tiled",
     "development": [
       "Farm_A",
       "Farm_B"
@@ -86,6 +89,7 @@
     ]
   },
   "Montana_Mesonet": {
+    "tiled_status": "untiled",
     "development": [
       "acebowma",
       "acebrady",
@@ -143,6 +147,7 @@
     ]
   },
   "NOAA_USCRN": {
+    "tiled_status": "untiled",
     "development": [
       "IA_Des_Moines_17_E",
       "SD_Sioux_Falls_14_NNE"
@@ -156,6 +161,7 @@
     ]
   },
   "NRCS_SCAN": {
+    "tiled_status": "untiled",
     "development": [
       "2002:MN:SCAN",
       "2019:MT:SCAN",
@@ -176,6 +182,7 @@
     ]
   },
   "NutriNet": {
+    "tiled_status": "tiled",
     "development": [
       "DOUGLAS",
       "KELLEY",
@@ -191,6 +198,7 @@
     ]
   },
   "Transforming_Drainage": {
+    "tiled_status": "mixed",
     "development": [
       "IA_Boone",
       "IA_Grundy",
@@ -236,6 +244,7 @@
     ]
   },
   "USGS_EOF_Tile": {
+    "tiled_status": "tiled",
     "development": [
       "411228084541702",
       "411229084541102",
