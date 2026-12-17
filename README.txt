@@ -1,11 +1,11 @@
-#############
-## Purpose ##
-#############
+###############
+##  Purpose  ##
+###############
 Model the historical state of the prairie pothole region to align with USDA county drainage survey statistics at the local level.
 
-#########
-## Use ##
-#########
+###############
+##    Use    ##
+###############
 In bash:
 $ Rscript spatial_processing.R
 ---------

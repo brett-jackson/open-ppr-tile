@@ -1,60 +1,132 @@
+/*
+ * R-to-C Native Bindings for the Two-Layer Water Balance & Hooghoudt Model
+ * ------------------------------------------------------------------------
+ * Exposes three `.Call` entry points compiled into `src/bindings/water_balance_r.so`:
+ *   1. `c_get_enum_constants`    - Exports CROP_OPTIONS & PPR_STATES enums to R.
+ *   2. `c_simulate_column`       - Runs a single soil-column timeline (tiled or untiled).
+ *   3. `c_create_td_ud_timeline` - Runs paired tiled vs. undrained contrast timelines.
+ */
+
 #include <R.h>
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
-#include <stdlib.h>
 #include <stdbool.h>
-#include "water_balance.h"
-#include "crop_et.h"
+#include <stdlib.h>
+
 #include "constants.h"
+#include "crop_et.h"
+#include "water_balance.h"
+
+/* --- Initial Hydrologic State Defaults --- */
+#define INITIAL_SURFACE_WATER_MM          0.0
+#define INITIAL_SNOW_WATER_EQUIVALENT_MM  0.0
+
+/* --- Enum Export List Layout --- */
+#define ENUM_RESULT_FIELD_COUNT           2
+#define ENUM_RESULT_CROPS_SLOT            0
+#define ENUM_RESULT_STATES_SLOT           1
+#define ENUM_RESULT_PROTECT_COUNT         6
+#define ENUM_FIELD_NAME_CROPS             "crops"
+#define ENUM_FIELD_NAME_STATES            "states"
+
+/* --- Single-Column Simulation Output Layout --- */
+#define SIMULATE_RESULT_FIELD_COUNT       5
+#define SIMULATE_SLOT_ZONE_ONE_MOISTURE   0
+#define SIMULATE_SLOT_ZONE_TWO_MOISTURE   1
+#define SIMULATE_SLOT_WATER_TABLE_DEPTH   2
+#define SIMULATE_SLOT_SNOW_WATER_EQ       3
+#define SIMULATE_SLOT_CROP_COEFFICIENT    4
+#define SIMULATE_RESULT_PROTECT_COUNT     7
+#define SIMULATE_FIELD_ZONE_ONE_MOISTURE  "zone_one_moisture"
+#define SIMULATE_FIELD_ZONE_TWO_MOISTURE  "zone_two_moisture"
+#define SIMULATE_FIELD_WATER_TABLE_DEPTH  "water_table_depth_meters"
+#define SIMULATE_FIELD_SNOW_WATER_EQ      "snow_water_equivalent_mm"
+#define SIMULATE_FIELD_CROP_COEFFICIENT   "crop_coefficient"
+
+/* --- Paired Tiled vs. Undrained Timeline Output Layout --- */
+#define TIMELINE_RESULT_FIELD_COUNT       2
+#define TIMELINE_SLOT_SURFACE_SAT_DELTA   0
+#define TIMELINE_SLOT_WATER_TABLE_DELTA   1
+#define TIMELINE_RESULT_PROTECT_COUNT     4
+#define TIMELINE_FIELD_SURFACE_SAT_DELTA  "surface_saturation_delta"
+#define TIMELINE_FIELD_WATER_TABLE_DELTA  "water_table_depth_delta_meters"
+
+/* --- Registered `.Call` Routine Argument Counts --- */
+#define CALL_ARGS_GET_ENUM_CONSTANTS      0
+#define CALL_ARGS_SIMULATE_COLUMN         17
+#define CALL_ARGS_CREATE_TIMELINE         13
 
 /*
- * Helper: populate zone_parameters and initial soil_column_state from R vectors.
- * wp, fc, sat are volumetric fractions (m^3/m^3), ksat_um_s is in um/s (NRCS ksat_r).
+ * Populate `zone_parameters` and initial `soil_column_state` from R soil vectors.
+ * Volumetric fractions (wilting point, field capacity, saturation) are in m^3/m^3;
+ * saturated hydraulic conductivity is in um/s (NRCS `ksat_r`).
  */
-static void init_soil_from_r(
-    SEXP s_wp, SEXP s_fc, SEXP s_sat, SEXP s_ksat_um_s,
-    double init_rel_fc,
-    zone_parameters * zp,
-    soil_column_state * st
+static void initialize_soil_column_from_r(
+    SEXP wilting_point_sexp,
+    SEXP field_capacity_sexp,
+    SEXP saturation_sexp,
+    SEXP ksat_um_per_second_sexp,
+    double initial_relative_field_capacity,
+    zone_parameters * zone_params_out,
+    soil_column_state * soil_state_out
 ) {
-    if (length(s_wp) != ZONE_COUNT || length(s_fc) != ZONE_COUNT ||
-        length(s_sat) != ZONE_COUNT || length(s_ksat_um_s) != ZONE_COUNT) {
-        error("Soil vectors (wp, fc, sat, ksat_um_s) must each have length %d.", ZONE_COUNT);
-    }
-    const double * wp   = REAL(s_wp);
-    const double * fc   = REAL(s_fc);
-    const double * sat  = REAL(s_sat);
-    const double * ksat = REAL(s_ksat_um_s);
-
-    zp->upper_depth_mm[ZONE_1_INDEX] = ZONE_1_HI_MM;
-    zp->lower_depth_mm[ZONE_1_INDEX] = ZONE_1_LO_MM;
-    zp->upper_depth_mm[ZONE_2_INDEX] = ZONE_2_HI_MM;
-    zp->lower_depth_mm[ZONE_2_INDEX] = ZONE_2_LO_MM;
-    zp->zone_count = ZONE_COUNT;
-
-    for (int z = 0; z < ZONE_COUNT; z++) {
-        zp->v_wilt_point[z] = wp[z];
-        zp->v_field_cap[z]  = fc[z];
-        zp->v_saturated[z]  = sat[z];
-        zp->k_saturated[z]  = ksat[z];
+    /* Confirm all four soil property vectors match the compiled zone count */
+    if (length(wilting_point_sexp) != ZONE_COUNT ||
+        length(field_capacity_sexp) != ZONE_COUNT ||
+        length(saturation_sexp) != ZONE_COUNT ||
+        length(ksat_um_per_second_sexp) != ZONE_COUNT) {
+        error(
+            "Soil vectors (wilting point, field capacity, saturation, ksat) must each have length %d.",
+            ZONE_COUNT
+        );
     }
 
-    st->zone_params      = zp;
-    st->surface_water_mm = 0.0;
-    st->snow_water_eq_mm = 0.0;
-    for (int z = 0; z < ZONE_COUNT; z++) {
-        double h_mm = (double)(zp->lower_depth_mm[z] - zp->upper_depth_mm[z]);
-        double v_init = zp->v_wilt_point[z] + init_rel_fc * (zp->v_field_cap[z] - zp->v_wilt_point[z]);
-        st->zone_water_mm[z] = v_init * h_mm;
+    /* Extract read-only double pointers from the R numeric vectors */
+    const double * wilting_point_values      = REAL(wilting_point_sexp);
+    const double * field_capacity_values     = REAL(field_capacity_sexp);
+    const double * saturation_values         = REAL(saturation_sexp);
+    const double * ksat_um_per_second_values = REAL(ksat_um_per_second_sexp);
+
+    /* Assign fixed vertical depth boundaries for the two soil zones */
+    zone_params_out->upper_depth_mm[ZONE_1_INDEX] = ZONE_1_HI_MM;
+    zone_params_out->lower_depth_mm[ZONE_1_INDEX] = ZONE_1_LO_MM;
+    zone_params_out->upper_depth_mm[ZONE_2_INDEX] = ZONE_2_HI_MM;
+    zone_params_out->lower_depth_mm[ZONE_2_INDEX] = ZONE_2_LO_MM;
+    zone_params_out->zone_count                   = ZONE_COUNT;
+
+    /* Copy hydraulic properties for each soil zone */
+    for (int zone_index = 0; zone_index < ZONE_COUNT; zone_index++) {
+        zone_params_out->v_wilt_point[zone_index] = wilting_point_values[zone_index];
+        zone_params_out->v_field_cap[zone_index]  = field_capacity_values[zone_index];
+        zone_params_out->v_saturated[zone_index]  = saturation_values[zone_index];
+        zone_params_out->k_saturated[zone_index]  = ksat_um_per_second_values[zone_index];
+    }
+
+    /* Reset surface ponding and snowpack, then seed each zone's starting water depth */
+    soil_state_out->zone_params      = zone_params_out;
+    soil_state_out->surface_water_mm = INITIAL_SURFACE_WATER_MM;
+    soil_state_out->snow_water_eq_mm = INITIAL_SNOW_WATER_EQUIVALENT_MM;
+
+    for (int zone_index = 0; zone_index < ZONE_COUNT; zone_index++) {
+        double zone_thickness_mm = (double)(
+            zone_params_out->lower_depth_mm[zone_index] - zone_params_out->upper_depth_mm[zone_index]
+        );
+        double available_water_fraction =
+            zone_params_out->v_field_cap[zone_index] - zone_params_out->v_wilt_point[zone_index];
+        double initial_volumetric_moisture =
+            zone_params_out->v_wilt_point[zone_index] +
+            initial_relative_field_capacity * available_water_fraction;
+        soil_state_out->zone_water_mm[zone_index] = initial_volumetric_moisture * zone_thickness_mm;
     }
 }
 
 /*
- * Return key CROP_OPTIONS & PPR_STATES enum values directly from compiled headers
- * so R mappings can never drift out of sync with crop_et.h.
+ * Export key `CROP_OPTIONS` and `PPR_STATES` enum values directly from compiled
+ * C headers so R lookup tables can never drift out of sync with `crop_et.h`.
  */
 SEXP c_get_enum_constants(void)
 {
+    /* Canonical crop names paired with their compiled C enum integers */
     const char * crop_names[] = {
         "MAIZE_FIELD", "SOYBEANS", "SPRING_WHEAT", "WINTER_WHEAT_FROZEN",
         "BARLEY", "OATS", "ALFALFA_HAY_AVG", "SUNFLOWER", "FLAX",
@@ -62,221 +134,299 @@ SEXP c_get_enum_constants(void)
         "RAPESEED_CANOLA", "PEAS_DRY_SEED", "LENTIL", "SAFFLOWER",
         "MILLET", "GRAZING_PASTURE_ROTATED"
     };
-    const int crop_vals[] = {
+    const int crop_values[] = {
         CROP_MAIZE_FIELD, CROP_SOYBEANS, CROP_SPRING_WHEAT, CROP_WINTER_WHEAT_FROZEN,
         CROP_BARLEY, CROP_OATS, CROP_ALFALFA_HAY_AVG, CROP_SUNFLOWER, CROP_FLAX,
         CROP_SUGAR_BEET, CROP_BEANS_DRY_PULSES, CROP_POTATO, CROP_SORGHUM_GRAIN,
         CROP_RAPESEED_CANOLA, CROP_PEAS_DRY_SEED, CROP_LENTIL, CROP_SAFFLOWER,
         CROP_MILLET, CROP_GRAZING_PASTURE_ROTATED
     };
-    int n_crops = (int)(sizeof(crop_vals) / sizeof(crop_vals[0]));
+    int crop_count = (int)(sizeof(crop_values) / sizeof(crop_values[0]));
 
+    /* Canonical PPR state abbreviations paired with their compiled C enum integers */
     const char * state_names[] = { "IA", "MN", "MT", "NE", "ND", "SD" };
-    const int state_vals[] = { IOWA, MINNESOTA, MONTANA, NEBRASKA, NORTH_DAKOTA, SOUTH_DAKOTA };
-    int n_states = (int)(sizeof(state_vals) / sizeof(state_vals[0]));
+    const int state_values[] = {
+        IOWA, MINNESOTA, MONTANA, NEBRASKA, NORTH_DAKOTA, SOUTH_DAKOTA
+    };
+    int state_count = (int)(sizeof(state_values) / sizeof(state_values[0]));
 
-    SEXP crops_vec = PROTECT(allocVector(INTSXP, n_crops));
-    SEXP crops_nm  = PROTECT(allocVector(STRSXP, n_crops));
-    for (int i = 0; i < n_crops; i++) {
-        INTEGER(crops_vec)[i] = crop_vals[i];
-        SET_STRING_ELT(crops_nm, i, mkChar(crop_names[i]));
+    /* Build named R integer vector for crop enum constants */
+    SEXP crops_vector = PROTECT(allocVector(INTSXP, crop_count));
+    SEXP crops_names  = PROTECT(allocVector(STRSXP, crop_count));
+    for (int crop_index = 0; crop_index < crop_count; crop_index++) {
+        INTEGER(crops_vector)[crop_index] = crop_values[crop_index];
+        SET_STRING_ELT(crops_names, crop_index, mkChar(crop_names[crop_index]));
     }
-    setAttrib(crops_vec, R_NamesSymbol, crops_nm);
+    setAttrib(crops_vector, R_NamesSymbol, crops_names);
 
-    SEXP states_vec = PROTECT(allocVector(INTSXP, n_states));
-    SEXP states_nm  = PROTECT(allocVector(STRSXP, n_states));
-    for (int i = 0; i < n_states; i++) {
-        INTEGER(states_vec)[i] = state_vals[i];
-        SET_STRING_ELT(states_nm, i, mkChar(state_names[i]));
+    /* Build named R integer vector for state enum constants */
+    SEXP states_vector = PROTECT(allocVector(INTSXP, state_count));
+    SEXP states_names  = PROTECT(allocVector(STRSXP, state_count));
+    for (int state_index = 0; state_index < state_count; state_index++) {
+        INTEGER(states_vector)[state_index] = state_values[state_index];
+        SET_STRING_ELT(states_names, state_index, mkChar(state_names[state_index]));
     }
-    setAttrib(states_vec, R_NamesSymbol, states_nm);
+    setAttrib(states_vector, R_NamesSymbol, states_names);
 
-    SEXP out    = PROTECT(allocVector(VECSXP, 2));
-    SEXP out_nm = PROTECT(allocVector(STRSXP, 2));
-    SET_VECTOR_ELT(out, 0, crops_vec);
-    SET_VECTOR_ELT(out, 1, states_vec);
-    SET_STRING_ELT(out_nm, 0, mkChar("crops"));
-    SET_STRING_ELT(out_nm, 1, mkChar("states"));
-    setAttrib(out, R_NamesSymbol, out_nm);
+    /* Bundle crop and state vectors into a two-element named R list */
+    SEXP result_list  = PROTECT(allocVector(VECSXP, ENUM_RESULT_FIELD_COUNT));
+    SEXP result_names = PROTECT(allocVector(STRSXP, ENUM_RESULT_FIELD_COUNT));
+    SET_VECTOR_ELT(result_list, ENUM_RESULT_CROPS_SLOT, crops_vector);
+    SET_VECTOR_ELT(result_list, ENUM_RESULT_STATES_SLOT, states_vector);
+    SET_STRING_ELT(result_names, ENUM_RESULT_CROPS_SLOT, mkChar(ENUM_FIELD_NAME_CROPS));
+    SET_STRING_ELT(result_names, ENUM_RESULT_STATES_SLOT, mkChar(ENUM_FIELD_NAME_STATES));
+    setAttrib(result_list, R_NamesSymbol, result_names);
 
-    UNPROTECT(6);
-    return out;
+    UNPROTECT(ENUM_RESULT_PROTECT_COUNT);
+    return result_list;
 }
 
 /*
- * Single-column daily water-balance simulation (tiled or untiled, configurable tile geometry).
- * Returns named list: theta1, theta2, wt_depth_m, swe_mm, kc.
+ * Run a daily single-column water-balance simulation (tiled or untiled) with
+ * caller-supplied tile geometry and initial soil moisture.
+ * Returns a named R list: zone_one_moisture, zone_two_moisture,
+ * water_table_depth_meters, snow_water_equivalent_mm, crop_coefficient.
  */
 SEXP c_simulate_column(
-    SEXP s_prcp_mm, SEXP s_tmin_c, SEXP s_tmax_c, SEXP s_doy, SEXP s_crop,
-    SEXP s_wp, SEXP s_fc, SEXP s_sat, SEXP s_ksat_um_s,
-    SEXP s_lat_deg, SEXP s_lon_deg, SEXP s_state,
-    SEXP s_tiled, SEXP s_d_cl_mm, SEXP s_l_space_mm, SEXP s_d_eq_mm,
-    SEXP s_init_rel_fc
+    SEXP precipitation_mm_sexp,
+    SEXP min_temp_celsius_sexp,
+    SEXP max_temp_celsius_sexp,
+    SEXP day_of_year_sexp,
+    SEXP crop_enum_sexp,
+    SEXP wilting_point_sexp,
+    SEXP field_capacity_sexp,
+    SEXP saturation_sexp,
+    SEXP ksat_um_per_second_sexp,
+    SEXP latitude_degrees_sexp,
+    SEXP longitude_degrees_sexp,
+    SEXP state_enum_sexp,
+    SEXP is_tiled_sexp,
+    SEXP drain_depth_mm_sexp,
+    SEXP drain_spacing_mm_sexp,
+    SEXP equivalent_depth_mm_sexp,
+    SEXP initial_relative_field_capacity_sexp
 ) {
-    int n = length(s_prcp_mm);
-    if (length(s_tmin_c) != n || length(s_tmax_c) != n ||
-        length(s_doy) != n || length(s_crop) != n) {
-        error("Daily forcing vectors (prcp_mm, tmin_c, tmax_c, doy, crop) must have equal length.");
+    /* Validate that all daily forcing vectors share the same length */
+    int day_count = length(precipitation_mm_sexp);
+    if (length(min_temp_celsius_sexp) != day_count ||
+        length(max_temp_celsius_sexp) != day_count ||
+        length(day_of_year_sexp) != day_count ||
+        length(crop_enum_sexp) != day_count) {
+        error("Daily forcing vectors (precipitation, min/max temperature, day_of_year, crop) must have equal length.");
     }
 
-    const double * prcp = REAL(s_prcp_mm);
-    const double * tmin = REAL(s_tmin_c);
-    const double * tmax = REAL(s_tmax_c);
-    const int    * doy  = INTEGER(s_doy);
-    const int    * crop = INTEGER(s_crop);
+    /* Extract pointers to daily meteorological and crop forcing arrays */
+    const double * precipitation_mm_values = REAL(precipitation_mm_sexp);
+    const double * min_temp_celsius_values = REAL(min_temp_celsius_sexp);
+    const double * max_temp_celsius_values = REAL(max_temp_celsius_sexp);
+    const int    * day_of_year_values      = INTEGER(day_of_year_sexp);
+    const int    * crop_enum_values        = INTEGER(crop_enum_sexp);
 
-    zone_parameters zp;
-    soil_column_state st;
-    init_soil_from_r(s_wp, s_fc, s_sat, s_ksat_um_s, asReal(s_init_rel_fc), &zp, &st);
+    /* Initialize soil hydraulic parameters and starting water balance state */
+    zone_parameters zone_params;
+    soil_column_state soil_state;
+    initialize_soil_column_from_r(
+        wilting_point_sexp,
+        field_capacity_sexp,
+        saturation_sexp,
+        ksat_um_per_second_sexp,
+        asReal(initial_relative_field_capacity_sexp),
+        &zone_params,
+        &soil_state
+    );
 
-    locality_data loc = {
-        .lat_deg  = asReal(s_lat_deg),
-        .long_deg = asReal(s_lon_deg),
-        .state    = (PPR_STATES)asInteger(s_state)
+    /* Assemble geographic locality and tile-drainage geometry structs */
+    locality_data locality = {
+        .lat_deg  = asReal(latitude_degrees_sexp),
+        .long_deg = asReal(longitude_degrees_sexp),
+        .state    = (PPR_STATES)asInteger(state_enum_sexp)
     };
-
-    tile_geometry geom = {
+    tile_geometry drainage_geometry = {
         .r_outer = TILE_RADIUS,
         .r_eff   = TILE_R_EFF,
-        .d_cl    = asReal(s_d_cl_mm),
-        .d_eq    = asReal(s_d_eq_mm),
-        .l_space = asReal(s_l_space_mm),
-        .tiled   = (asLogical(s_tiled) == TRUE)
+        .d_cl    = asReal(drain_depth_mm_sexp),
+        .d_eq    = asReal(equivalent_depth_mm_sexp),
+        .l_space = asReal(drain_spacing_mm_sexp),
+        .tiled   = (asLogical(is_tiled_sexp) == TRUE)
     };
 
-    SEXP out_t1  = PROTECT(allocVector(REALSXP, n));
-    SEXP out_t2  = PROTECT(allocVector(REALSXP, n));
-    SEXP out_wt  = PROTECT(allocVector(REALSXP, n));
-    SEXP out_swe = PROTECT(allocVector(REALSXP, n));
-    SEXP out_kc  = PROTECT(allocVector(REALSXP, n));
+    /* Allocate protected R output vectors for daily diagnostic time series */
+    SEXP zone_one_moisture_sexp     = PROTECT(allocVector(REALSXP, day_count));
+    SEXP zone_two_moisture_sexp     = PROTECT(allocVector(REALSXP, day_count));
+    SEXP water_table_depth_m_sexp   = PROTECT(allocVector(REALSXP, day_count));
+    SEXP snow_water_eq_mm_sexp      = PROTECT(allocVector(REALSXP, day_count));
+    SEXP crop_coefficient_sexp      = PROTECT(allocVector(REALSXP, day_count));
 
-    double * p_t1  = REAL(out_t1);
-    double * p_t2  = REAL(out_t2);
-    double * p_wt  = REAL(out_wt);
-    double * p_swe = REAL(out_swe);
-    double * p_kc  = REAL(out_kc);
+    double * zone_one_moisture_out   = REAL(zone_one_moisture_sexp);
+    double * zone_two_moisture_out   = REAL(zone_two_moisture_sexp);
+    double * water_table_depth_m_out = REAL(water_table_depth_m_sexp);
+    double * snow_water_eq_mm_out    = REAL(snow_water_eq_mm_sexp);
+    double * crop_coefficient_out    = REAL(crop_coefficient_sexp);
 
-    double h1 = (double)(zp.lower_depth_mm[0] - zp.upper_depth_mm[0]);
-    double h2 = (double)(zp.lower_depth_mm[1] - zp.upper_depth_mm[1]);
+    /* Precompute zone thicknesses in millimeters to convert storage to volumetric moisture */
+    double zone_one_thickness_mm = (double)(
+        zone_params.lower_depth_mm[ZONE_1_INDEX] - zone_params.upper_depth_mm[ZONE_1_INDEX]
+    );
+    double zone_two_thickness_mm = (double)(
+        zone_params.lower_depth_mm[ZONE_2_INDEX] - zone_params.upper_depth_mm[ZONE_2_INDEX]
+    );
 
-    for (int i = 0; i < n; i++) {
-        environ_update env = {
-            .precip_mm     = prcp[i],
-            .min_temp_degC = tmin[i],
-            .max_temp_degC = tmax[i],
-            .day_of_year   = doy[i],
-            .crop          = (CROP_OPTIONS)crop[i]
+    /* Step the hydrology engine forward one day at a time and record outputs */
+    for (int day_index = 0; day_index < day_count; day_index++) {
+        environ_update daily_forcing = {
+            .precip_mm     = precipitation_mm_values[day_index],
+            .min_temp_degC = min_temp_celsius_values[day_index],
+            .max_temp_degC = max_temp_celsius_values[day_index],
+            .day_of_year   = day_of_year_values[day_index],
+            .crop          = (CROP_OPTIONS)crop_enum_values[day_index]
         };
-        process_water_state(&st, &env, &geom, &loc);
-        p_t1[i]  = st.zone_water_mm[0] / h1;
-        p_t2[i]  = st.zone_water_mm[1] / h2;
-        p_wt[i]  = get_water_table_depth_mm(&st, NULL) / MM_PER_M;
-        p_swe[i] = st.snow_water_eq_mm;
-        p_kc[i]  = kc_interp(loc.state, env.crop, env.day_of_year);
+
+        process_water_state(&soil_state, &daily_forcing, &drainage_geometry, &locality);
+
+        zone_one_moisture_out[day_index]   = soil_state.zone_water_mm[ZONE_1_INDEX] / zone_one_thickness_mm;
+        zone_two_moisture_out[day_index]   = soil_state.zone_water_mm[ZONE_2_INDEX] / zone_two_thickness_mm;
+        water_table_depth_m_out[day_index] = get_water_table_depth_mm(&soil_state, NULL) / MM_PER_M;
+        snow_water_eq_mm_out[day_index]    = soil_state.snow_water_eq_mm;
+        crop_coefficient_out[day_index]    = kc_interp(
+            locality.state, daily_forcing.crop, daily_forcing.day_of_year
+        );
     }
 
-    SEXP res    = PROTECT(allocVector(VECSXP, 5));
-    SEXP res_nm = PROTECT(allocVector(STRSXP, 5));
-    SET_VECTOR_ELT(res, 0, out_t1);
-    SET_VECTOR_ELT(res, 1, out_t2);
-    SET_VECTOR_ELT(res, 2, out_wt);
-    SET_VECTOR_ELT(res, 3, out_swe);
-    SET_VECTOR_ELT(res, 4, out_kc);
-    SET_STRING_ELT(res_nm, 0, mkChar("theta1"));
-    SET_STRING_ELT(res_nm, 1, mkChar("theta2"));
-    SET_STRING_ELT(res_nm, 2, mkChar("wt_depth_m"));
-    SET_STRING_ELT(res_nm, 3, mkChar("swe_mm"));
-    SET_STRING_ELT(res_nm, 4, mkChar("kc"));
-    setAttrib(res, R_NamesSymbol, res_nm);
+    /* Package daily output vectors into a named R list */
+    SEXP result_list  = PROTECT(allocVector(VECSXP, SIMULATE_RESULT_FIELD_COUNT));
+    SEXP result_names = PROTECT(allocVector(STRSXP, SIMULATE_RESULT_FIELD_COUNT));
 
-    UNPROTECT(7);
-    return res;
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_ZONE_ONE_MOISTURE, zone_one_moisture_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_ZONE_TWO_MOISTURE, zone_two_moisture_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_WATER_TABLE_DEPTH, water_table_depth_m_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_SNOW_WATER_EQ,     snow_water_eq_mm_sexp);
+    SET_VECTOR_ELT(result_list, SIMULATE_SLOT_CROP_COEFFICIENT,  crop_coefficient_sexp);
+
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_ZONE_ONE_MOISTURE, mkChar(SIMULATE_FIELD_ZONE_ONE_MOISTURE));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_ZONE_TWO_MOISTURE, mkChar(SIMULATE_FIELD_ZONE_TWO_MOISTURE));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_WATER_TABLE_DEPTH, mkChar(SIMULATE_FIELD_WATER_TABLE_DEPTH));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_SNOW_WATER_EQ,     mkChar(SIMULATE_FIELD_SNOW_WATER_EQ));
+    SET_STRING_ELT(result_names, SIMULATE_SLOT_CROP_COEFFICIENT,  mkChar(SIMULATE_FIELD_CROP_COEFFICIENT));
+    setAttrib(result_list, R_NamesSymbol, result_names);
+
+    UNPROTECT(SIMULATE_RESULT_PROTECT_COUNT);
+    return result_list;
 }
 
 /*
- * Direct R wrapper around create_td_ud_timeline() for paired tiled/undrained quarter runs.
- * Returns named list: surf_sat_delt, table_d_delt_m.
+ * Direct R wrapper around `create_td_ud_timeline()` for paired tiled vs. undrained runs.
+ * Returns a named R list: surface_saturation_delta, water_table_depth_delta_meters.
  */
 SEXP c_create_td_ud_timeline(
-    SEXP s_prcp_mm, SEXP s_tmin_c, SEXP s_tmax_c, SEXP s_doy, SEXP s_crop,
-    SEXP s_wp, SEXP s_fc, SEXP s_sat, SEXP s_ksat_um_s,
-    SEXP s_lat_deg, SEXP s_lon_deg, SEXP s_state,
-    SEXP s_init_rel_fc
+    SEXP precipitation_mm_sexp,
+    SEXP min_temp_celsius_sexp,
+    SEXP max_temp_celsius_sexp,
+    SEXP day_of_year_sexp,
+    SEXP crop_enum_sexp,
+    SEXP wilting_point_sexp,
+    SEXP field_capacity_sexp,
+    SEXP saturation_sexp,
+    SEXP ksat_um_per_second_sexp,
+    SEXP latitude_degrees_sexp,
+    SEXP longitude_degrees_sexp,
+    SEXP state_enum_sexp,
+    SEXP initial_relative_field_capacity_sexp
 ) {
-    int n = length(s_prcp_mm);
-    if (length(s_tmin_c) != n || length(s_tmax_c) != n ||
-        length(s_doy) != n || length(s_crop) != n) {
-        error("Daily forcing vectors must have equal length.");
+    /* Validate that all daily forcing vectors share the same length */
+    int day_count = length(precipitation_mm_sexp);
+    if (length(min_temp_celsius_sexp) != day_count ||
+        length(max_temp_celsius_sexp) != day_count ||
+        length(day_of_year_sexp) != day_count ||
+        length(crop_enum_sexp) != day_count) {
+        error("Daily forcing vectors (precipitation, min/max temperature, day_of_year, crop) must have equal length.");
     }
 
-    const double * prcp = REAL(s_prcp_mm);
-    const double * tmin = REAL(s_tmin_c);
-    const double * tmax = REAL(s_tmax_c);
-    const int    * doy  = INTEGER(s_doy);
-    const int    * crop = INTEGER(s_crop);
+    /* Extract pointers to daily meteorological and crop forcing arrays */
+    const double * precipitation_mm_values = REAL(precipitation_mm_sexp);
+    const double * min_temp_celsius_values = REAL(min_temp_celsius_sexp);
+    const double * max_temp_celsius_values = REAL(max_temp_celsius_sexp);
+    const int    * day_of_year_values      = INTEGER(day_of_year_sexp);
+    const int    * crop_enum_values        = INTEGER(crop_enum_sexp);
 
-    zone_parameters zp;
-    soil_column_state st;
-    init_soil_from_r(s_wp, s_fc, s_sat, s_ksat_um_s, asReal(s_init_rel_fc), &zp, &st);
-
-    locality_data loc = {
-        .lat_deg  = asReal(s_lat_deg),
-        .long_deg = asReal(s_lon_deg),
-        .state    = (PPR_STATES)asInteger(s_state)
+    /* Initialize soil column state and geographic locality */
+    zone_parameters zone_params;
+    soil_column_state soil_state;
+    initialize_soil_column_from_r(
+        wilting_point_sexp,
+        field_capacity_sexp,
+        saturation_sexp,
+        ksat_um_per_second_sexp,
+        asReal(initial_relative_field_capacity_sexp),
+        &zone_params,
+        &soil_state
+    );
+    locality_data locality = {
+        .lat_deg  = asReal(latitude_degrees_sexp),
+        .long_deg = asReal(longitude_degrees_sexp),
+        .state    = (PPR_STATES)asInteger(state_enum_sexp)
     };
 
-    environ_update * env_arr = (environ_update *)malloc((size_t)n * sizeof(environ_update));
-    wb_outputs     * out_arr = (wb_outputs *)calloc((size_t)n, sizeof(wb_outputs));
-    if (!env_arr || !out_arr) {
-        free(env_arr);
-        free(out_arr);
-        error("Out of memory allocating %d-day timeline buffers.", n);
+    /* Allocate contiguous input/output buffers required by create_td_ud_timeline() */
+    environ_update * daily_forcing_buffer = (environ_update *)malloc((size_t)day_count * sizeof(environ_update));
+    wb_outputs     * paired_output_buffer = (wb_outputs *)calloc((size_t)day_count, sizeof(wb_outputs));
+    if (!daily_forcing_buffer || !paired_output_buffer) {
+        free(daily_forcing_buffer);
+        free(paired_output_buffer);
+        error("Out of memory allocating %d-day paired timeline buffers.", day_count);
     }
 
-    for (int i = 0; i < n; i++) {
-        env_arr[i].precip_mm     = prcp[i];
-        env_arr[i].min_temp_degC = tmin[i];
-        env_arr[i].max_temp_degC = tmax[i];
-        env_arr[i].day_of_year   = doy[i];
-        env_arr[i].crop          = (CROP_OPTIONS)crop[i];
+    /* Populate the daily environmental forcing array */
+    for (int day_index = 0; day_index < day_count; day_index++) {
+        daily_forcing_buffer[day_index].precip_mm     = precipitation_mm_values[day_index];
+        daily_forcing_buffer[day_index].min_temp_degC = min_temp_celsius_values[day_index];
+        daily_forcing_buffer[day_index].max_temp_degC = max_temp_celsius_values[day_index];
+        daily_forcing_buffer[day_index].day_of_year   = day_of_year_values[day_index];
+        daily_forcing_buffer[day_index].crop          = (CROP_OPTIONS)crop_enum_values[day_index];
     }
 
-    create_td_ud_timeline(n, &st, env_arr, &loc, out_arr);
+    /* Execute paired tiled vs. undrained simulation in C */
+    create_td_ud_timeline(day_count, &soil_state, daily_forcing_buffer, &locality, paired_output_buffer);
 
-    SEXP out_surf = PROTECT(allocVector(REALSXP, n));
-    SEXP out_wt   = PROTECT(allocVector(REALSXP, n));
-    double * p_surf = REAL(out_surf);
-    double * p_wt   = REAL(out_wt);
-    for (int i = 0; i < n; i++) {
-        p_surf[i] = out_arr[i].surf_sat_delt;
-        p_wt[i]   = out_arr[i].table_d_delt_m;
+    /* Copy contrast metrics into protected R numeric vectors */
+    SEXP surface_sat_delta_sexp = PROTECT(allocVector(REALSXP, day_count));
+    SEXP water_table_delta_sexp = PROTECT(allocVector(REALSXP, day_count));
+    double * surface_sat_delta_out = REAL(surface_sat_delta_sexp);
+    double * water_table_delta_out = REAL(water_table_delta_sexp);
+
+    for (int day_index = 0; day_index < day_count; day_index++) {
+        surface_sat_delta_out[day_index] = paired_output_buffer[day_index].surf_sat_delt;
+        water_table_delta_out[day_index] = paired_output_buffer[day_index].table_d_delt_m;
     }
 
-    free(env_arr);
-    free(out_arr);
+    /* Release temporary heap buffers now that outputs reside in R memory */
+    free(daily_forcing_buffer);
+    free(paired_output_buffer);
 
-    SEXP res    = PROTECT(allocVector(VECSXP, 2));
-    SEXP res_nm = PROTECT(allocVector(STRSXP, 2));
-    SET_VECTOR_ELT(res, 0, out_surf);
-    SET_VECTOR_ELT(res, 1, out_wt);
-    SET_STRING_ELT(res_nm, 0, mkChar("surf_sat_delt"));
-    SET_STRING_ELT(res_nm, 1, mkChar("table_d_delt_m"));
-    setAttrib(res, R_NamesSymbol, res_nm);
+    /* Package contrast vectors into a two-element named R list */
+    SEXP result_list  = PROTECT(allocVector(VECSXP, TIMELINE_RESULT_FIELD_COUNT));
+    SEXP result_names = PROTECT(allocVector(STRSXP, TIMELINE_RESULT_FIELD_COUNT));
 
-    UNPROTECT(4);
-    return res;
+    SET_VECTOR_ELT(result_list, TIMELINE_SLOT_SURFACE_SAT_DELTA, surface_sat_delta_sexp);
+    SET_VECTOR_ELT(result_list, TIMELINE_SLOT_WATER_TABLE_DELTA, water_table_delta_sexp);
+    SET_STRING_ELT(result_names, TIMELINE_SLOT_SURFACE_SAT_DELTA, mkChar(TIMELINE_FIELD_SURFACE_SAT_DELTA));
+    SET_STRING_ELT(result_names, TIMELINE_SLOT_WATER_TABLE_DELTA, mkChar(TIMELINE_FIELD_WATER_TABLE_DELTA));
+    setAttrib(result_list, R_NamesSymbol, result_names);
+
+    UNPROTECT(TIMELINE_RESULT_PROTECT_COUNT);
+    return result_list;
 }
 
-static const R_CallMethodDef CallEntries[] = {
-    {"c_get_enum_constants",    (DL_FUNC)(void (*)(void)) &c_get_enum_constants,    0},
-    {"c_simulate_column",       (DL_FUNC)(void (*)(void)) &c_simulate_column,       17},
-    {"c_create_td_ud_timeline", (DL_FUNC)(void (*)(void)) &c_create_td_ud_timeline, 13},
+/* Native `.Call` routine registration table exposed to R */
+static const R_CallMethodDef REGISTERED_CALL_ROUTINES[] = {
+    {"c_get_enum_constants",    (DL_FUNC)(void (*)(void)) &c_get_enum_constants,    CALL_ARGS_GET_ENUM_CONSTANTS},
+    {"c_simulate_column",       (DL_FUNC)(void (*)(void)) &c_simulate_column,       CALL_ARGS_SIMULATE_COLUMN},
+    {"c_create_td_ud_timeline", (DL_FUNC)(void (*)(void)) &c_create_td_ud_timeline, CALL_ARGS_CREATE_TIMELINE},
     {NULL, NULL, 0}
 };
 
-void R_init_water_balance_r(DllInfo * dll)
+/* Shared library initialization hook invoked automatically by R `dyn.load()` */
+void R_init_water_balance_r(DllInfo * shared_library_info)
 {
-    R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
-    R_useDynamicSymbols(dll, FALSE);
+    R_registerRoutines(shared_library_info, NULL, REGISTERED_CALL_ROUTINES, NULL, NULL);
+    R_useDynamicSymbols(shared_library_info, FALSE);
 }
