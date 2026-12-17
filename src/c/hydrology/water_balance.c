@@ -309,15 +309,15 @@ void process_capillary_action(soil_column_state * soil_state, const environ_upda
     double zone_2_pressure_exp = log(wp_pressure_kPa/fc_pressure_kPa) / log(fmax(1.01, zp->v_field_cap[1] / fmax(FLOAT_EPS, zp->v_wilt_point[1])));
 
     // Can now use pressure from mm H2O
-    double fc_pressure_mmH2O   = 3365.0; // mm H20 (water height equivalent of field capacity pressure)
-    double zone_1_pressure_kPa = -fc_pressure_mmH2O * pow(fmax(zone_1_water_vol, 0.5 * zp->v_wilt_point[0]) / zp->v_field_cap[0], -zone_1_pressure_exp);
-    double zone_2_pressure_kPa = -fc_pressure_mmH2O * pow(fmax(zone_2_water_vol, 0.5 * zp->v_wilt_point[1]) / zp->v_field_cap[1], -zone_2_pressure_exp);
-    double pressure_gradient   = (zone_2_pressure_kPa - zone_1_pressure_kPa) / zone_center_diff_mm - 1.0; // pressure_gradient from Darcy
+    double fc_pressure_mmH2O     = 3365.0; // mm H20 (water height equivalent of field capacity pressure)
+    double zone_1_pressure_mmH2O = -fc_pressure_mmH2O * pow(fmax(zone_1_water_vol, 0.5 * zp->v_wilt_point[0]) / zp->v_field_cap[0], -zone_1_pressure_exp);
+    double zone_2_pressure_mmH2O = -fc_pressure_mmH2O * pow(fmax(zone_2_water_vol, 0.5 * zp->v_wilt_point[1]) / zp->v_field_cap[1], -zone_2_pressure_exp);
+    double pressure_gradient     = (zone_2_pressure_mmH2O - zone_1_pressure_mmH2O) / zone_center_diff_mm - 1.0; // pressure_gradient from Darcy
     if (pressure_gradient <= 0.0) return; // Invalid capillary pressure
 
     // Campbell unsaturated hydraulic conductivity K = Ksat * (v / v_sat)^(2b + 3)
-    double zone_1_k_sat_mm_day   = fmax(0.0, zp->k_saturated[0] * cal_factors->ksat_scale * (S_PER_DAY / UM_PER_MM));
-    double zone_2_k_sat_mm_day   = fmax(0.0, zp->k_saturated[1] * cal_factors->ksat_scale * (S_PER_DAY / UM_PER_MM));
+    double zone_1_k_sat_mm_day   = fmax(0.0, zp->k_saturated[0] * (S_PER_DAY / UM_PER_MM));
+    double zone_2_k_sat_mm_day   = fmax(0.0, zp->k_saturated[1] * (S_PER_DAY / UM_PER_MM));
     double zone_1_k_unsat_mm_day = zone_1_k_sat_mm_day * pow(fmin(zone_1_water_vol, zp->v_saturated[0]) / zp->v_saturated[0], 2.0 * zone_1_pressure_exp + 3.0);
     double zone_2_k_unsat_mm_day = zone_2_k_sat_mm_day * pow(fmin(zone_2_water_vol, zp->v_saturated[1]) / zp->v_saturated[1], 2.0 * zone_2_pressure_exp + 3.0);
 
@@ -326,7 +326,7 @@ void process_capillary_action(soil_column_state * soil_state, const environ_upda
     double cap_flow_rate_mm_day = path_k_equivalent * pressure_gradient * cal_factors->cap_rate_scale;
 
     // Hydrostatic equilibrium: find water extent that would balance capillary and atmospheric pressure
-    double zone_1_vol_stat_frac = fmin(zp->v_saturated[0], zp->v_field_cap[0] * pow((-zone_2_pressure_kPa + zone_center_diff_mm) / fc_pressure_mmH2O, -1.0 / zone_1_pressure_exp));
+    double zone_1_vol_stat_frac = fmin(zp->v_saturated[0], zp->v_field_cap[0] * pow((-zone_2_pressure_mmH2O + zone_center_diff_mm) / fc_pressure_mmH2O, -1.0 / zone_1_pressure_exp));
     // Actually capillary flow: cap potential water extent by flow rate and empty space available
     double capillary_flow_mm    = fmin(cap_flow_rate_mm_day, fmin(fmax(0.0, (zone_1_vol_stat_frac - zone_1_water_vol) * zone_1_depth_mm),
                                     fmax(0.0, soil_state->zone_water_mm[1] - zp->v_wilt_point[1] * zone_2_depth_mm)));
