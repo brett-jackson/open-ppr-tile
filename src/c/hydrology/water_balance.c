@@ -241,6 +241,7 @@ void process_evapotranspiration(soil_column_state * soil_state, const environ_up
     const KC_ROW * kc_row      = kc_row_lookup(environ->crop);
     double h_max  = kc_row ? kc_row->max_height : 1.0; //
     double kc_mid = kc_row ? kc_row->kc_mid     : 1.15;
+    double p_depl = kc_row ? kc_row->p_depl     : 0.55;
 
     // FAO-56 (76): Exposed soil fractional kc, derived from current kc
     double kc_frac = fmax(0.0, fmin(1.0, (crop_Kc - KC_DEFAULT) / fmax(0.1, kc_mid - KC_DEFAULT)));
@@ -259,11 +260,13 @@ void process_evapotranspiration(soil_column_state * soil_state, const environ_up
     double e_adj  = fmin(fmax(0.0, soil_state->zone_water_mm[0] - wp_hf1), evp_max * coef1); // Adjusted evap from max, capped by water evaporability
 
     // FAO-56 (82-84): Root-zone transpiration
-    double sub_h  = zp->lower_depth_mm[1] - zp->upper_depth_mm[1];
-    double f_cap2 = zp->v_field_cap[1]  * sub_h;
-    double wp_hf2 = zp->v_wilt_point[1] * sub_h;
-    double taw    = fmax(FLOAT_EPS, f_cap2 - wp_hf2); // Total available water
-    double raw    = 0.55 * taw; // 0.55 is very common p val
+    double root_d = zr_interp(locality->state, environ->crop, environ->day_of_year) * MM_PER_M;// Root depth interpolation, millimeters
+    double sub_h  = zp->lower_depth_mm[1] - zp->upper_depth_mm[1]; // Zone 2 height
+    double root_f = fmin(fmax(0.0, (root_d - zp->upper_depth_mm[1]) / sub_h), 1.0); // Fraction of top zone occupied by root depth
+    double f_cap2 = zp->v_field_cap[1]  * sub_h; // Potential water up to field capacity in zone 2
+    double wp_hf2 = zp->v_wilt_point[1] * sub_h; // Potential water up to weeping point in zone 2
+    double taw    = fmax(FLOAT_EPS, f_cap2 - wp_hf2) * root_f; // Total available water, modified by expected root depth
+    double raw    = p_depl * taw;
     double trn_d  = fmax(0.0, f_cap2 - soil_state->zone_water_mm[1]); // Depletion from transpiration of root zone mm
     double coef2  = (trn_d <= raw) ? 1.0 : fmax(0.0, (taw - trn_d) / fmax(FLOAT_EPS, taw - raw));
     double t_adj  = fmin(fmax(0.0, soil_state->zone_water_mm[1] - wp_hf2), trn_max * coef2); // Adjusted transpiration from max, capped by water availability

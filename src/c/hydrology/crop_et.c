@@ -341,6 +341,7 @@ const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_siz
     return lookup;
 }
 
+// Interpolate crop cover coefficient from the state, crop candidates, and day of year
 double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
 {
     double kc_est = 0.0;
@@ -432,3 +433,90 @@ double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
     return kc_est;
 }
 
+// Interpolate average root depth for a given state and time of year
+double zr_interp(PPR_STATES state, CROP_OPTIONS crop, int doy)
+{
+    double zr_est = 0.0;
+    if(doy > 365) doy = 365;
+    if(doy < 1) doy = 1;
+    // Look up crop planting/harvesting times for a state and crop
+    const STATE_CROP_ROW * sc_row = state_crop_row_lookup(state, crop);
+    if(!sc_row)
+    {
+        // Try every other state for decent estimate of same crop
+        const STATE_CROP_ROW * fallback = NULL;
+        for(int state_try = 0; state_try < PPR_STATE_COUNT; state_try++)
+        {
+            if(state == (PPR_STATES)state_try) continue;
+            const STATE_CROP_ROW * row_try = state_crop_row_lookup((PPR_STATES)state_try, crop);
+            if (row_try && (!fallback || row_try->acres_2009 > fallback->acres_2009)) fallback = row_try;
+        }
+        sc_row = fallback;
+        if(!sc_row) sc_row = state_crop_row_lookup(state, CROP_SPRING_WHEAT);
+        if(!sc_row) sc_row = state_crop_row_lookup(state, CROP_MAIZE_FIELD);
+        if(!sc_row) return ZR_DEFAULT;
+    }
+    // Interpolate start/end date | TODO: create function to handle this
+    int start_doy  = (sc_row->planted_15_pct + sc_row->planted_85_pct) / 2.0; // Probably most accurate without tail distributions
+    int end_doy    = (sc_row->harvested_15_pct + sc_row->harvested_85_pct) / 2.0; 
+    int span_days = 1;
+    int doy_span = -1;
+    if(end_doy >= start_doy) // No wrap
+    {
+        span_days = end_doy - start_doy;
+        doy_span  = ((doy >= start_doy) && (doy <= end_doy)) ? (doy - start_doy) : -1;
+    }
+    else // Wrap
+    {
+        span_days = 365 - start_doy + end_doy;
+        doy_span  = ((doy >= start_doy) || (doy <= end_doy)) ? ((doy + (365 - start_doy)) % 365) : -1;
+    }
+    double doy_frac = (span_days > 0) ? ((double) doy_span / span_days) : 0.0;
+   
+    /* Short circuit to default for bare soil if outside of span */
+    if(doy_span < 0)
+    {
+        return ZR_DEFAULT;
+    }
+    
+    // Look up root growth throughout the season
+    const KC_ROW * kc_row = kc_row_lookup(crop);
+    if(!kc_row)
+    {
+        return ZR_DEFAULT;
+    }
+
+    // Fallback to generic annual fractions if Table 11 had no entry (e.g., canola, pasture)
+    double fL_ini  = kc_row->fL_ini;
+    double fL_dev  = kc_row->fL_dev;
+    double fL_mid  = kc_row->fL_mid;
+    double fL_late = kc_row->fL_late;
+    if((fL_late <= FLOAT_EPS) ||
+        (fL_ini + fL_dev + fL_mid + fL_late <= FLOAT_EPS))
+    { // Average of values from Maize, Soybeans, Spring Wheat / Barley / Oats, Sunflower, Dry Beans, Potato
+        fL_ini  = 0.18;
+        fL_dev  = 0.25;
+        fL_mid  = 0.37;
+        fL_late = 0.20;
+    }
+
+    // Find Zr interp range
+    if(doy_frac < fL_ini)
+    {
+        zr_est = kc_row->zr_min_m;
+    }
+    else if(doy_frac < fL_ini + fL_dev)
+    {
+        zr_est = (fL_dev > FLOAT_EPS)
+            ? fmin(kc_row->zr_min_m + (doy_frac - fL_ini) * (kc_row->zr_max_m - kc_row->zr_min_m) / fL_dev, kc_row->zr_max_m)
+            : kc_row->zr_max_m;
+    }
+    else
+    {
+        zr_est = kc_row->zr_max_m;
+    }
+    
+    
+    
+    return zr_est;
+}

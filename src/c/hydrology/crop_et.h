@@ -4,7 +4,8 @@
 #include <stdint.h>
 
 // Standard values
-#define KC_DEFAULT  0.3
+#define KC_DEFAULT 0.3
+#define ZR_DEFAULT 0.15
 
 // FAO-56 Table 12 Crops
 typedef enum CROP_OPTIONS {
@@ -196,7 +197,7 @@ typedef struct KC_ROW {
     // FAO-56 Table 22
     double zr_min_m;
     double zr_max_m; 
-    double p_depl;   // soil water deplation factor under no-stress conditions
+    double p_depl;   // soil water depletion factor under no-stress conditions
 } KC_ROW;
 
 typedef struct STATE_CROP_ROW {
@@ -220,5 +221,6 @@ const KC_ROW * kc_row_lookup(CROP_OPTIONS crop);
 const STATE_CROP_ROW * state_crop_table_lookup(PPR_STATES state, int * table_size);
 const STATE_CROP_ROW * state_crop_row_lookup(PPR_STATES state, CROP_OPTIONS crop);
 double kc_interp(PPR_STATES state, CROP_OPTIONS crop, int day_of_year);
+double zr_interp(PPR_STATES state, CROP_OPTIONS crop, int day_of_year);
 
 #endif
