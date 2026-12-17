@@ -51,10 +51,20 @@
 #define TIMELINE_FIELD_SURFACE_SAT_DELTA  "surface_saturation_delta"
 #define TIMELINE_FIELD_WATER_TABLE_DELTA  "water_table_depth_delta_meters"
 
+/* --- Calibration Factor Vector Layout --- */
+#define CALIBRATION_FACTOR_COUNT          7
+#define CALIBRATION_SLOT_KSAT_SCALE       0
+#define CALIBRATION_SLOT_ET_SCALE         1
+#define CALIBRATION_SLOT_CAP_RATE_SCALE   2
+#define CALIBRATION_SLOT_TILE_KSAT_SCALE  3
+#define CALIBRATION_SLOT_DEEP_PERC_MM_DAY 4
+#define CALIBRATION_SLOT_MELT_FACTOR      5
+#define CALIBRATION_SLOT_MAX_SURF_POND_MM 6
+
 /* --- Registered `.Call` Routine Argument Counts --- */
 #define CALL_ARGS_GET_ENUM_CONSTANTS      0
-#define CALL_ARGS_SIMULATE_COLUMN         17
-#define CALL_ARGS_CREATE_TIMELINE         13
+#define CALL_ARGS_SIMULATE_COLUMN         18
+#define CALL_ARGS_CREATE_TIMELINE         14
 
 /*
  * Populate `zone_parameters` and initial `soil_column_state` from R soil vectors.
@@ -118,6 +128,33 @@ static void initialize_soil_column_from_r(
             initial_relative_field_capacity * available_water_fraction;
         soil_state_out->zone_water_mm[zone_index] = initial_volumetric_moisture * zone_thickness_mm;
     }
+}
+
+/*
+ * Populate `calibration_factors` from a length-7 R numeric vector matching the
+ * canonical slot layout (`CALIBRATION_SLOT_*`).
+ */
+static void initialize_calibration_factors_from_r(
+    SEXP calibration_factors_sexp,
+    calibration_factors * calibration_factors_out
+) {
+    /* Confirm the R numeric vector supplies every calibration factor */
+    if (length(calibration_factors_sexp) != CALIBRATION_FACTOR_COUNT) {
+        error(
+            "Calibration factor vector must have length %d.",
+            CALIBRATION_FACTOR_COUNT
+        );
+    }
+
+    /* Unpack calibration factors by canonical slot index */
+    const double * calibration_values         = REAL(calibration_factors_sexp);
+    calibration_factors_out->ksat_scale       = calibration_values[CALIBRATION_SLOT_KSAT_SCALE];
+    calibration_factors_out->et_scale         = calibration_values[CALIBRATION_SLOT_ET_SCALE];
+    calibration_factors_out->cap_rate_scale   = calibration_values[CALIBRATION_SLOT_CAP_RATE_SCALE];
+    calibration_factors_out->tile_ksat_scale  = calibration_values[CALIBRATION_SLOT_TILE_KSAT_SCALE];
+    calibration_factors_out->deep_perc_mm_day = calibration_values[CALIBRATION_SLOT_DEEP_PERC_MM_DAY];
+    calibration_factors_out->melt_factor      = calibration_values[CALIBRATION_SLOT_MELT_FACTOR];
+    calibration_factors_out->max_surf_pond_mm = calibration_values[CALIBRATION_SLOT_MAX_SURF_POND_MM];
 }
 
 /*
@@ -204,7 +241,8 @@ SEXP c_simulate_column(
     SEXP drain_depth_mm_sexp,
     SEXP drain_spacing_mm_sexp,
     SEXP equivalent_depth_mm_sexp,
-    SEXP initial_relative_field_capacity_sexp
+    SEXP initial_relative_field_capacity_sexp,
+    SEXP calibration_factors_sexp
 ) {
     /* Validate that all daily forcing vectors share the same length */
     int day_count = length(precipitation_mm_sexp);
@@ -235,7 +273,7 @@ SEXP c_simulate_column(
         &soil_state
     );
 
-    /* Assemble geographic locality and tile-drainage geometry structs */
+    /* Assemble geographic locality, tile-drainage geometry, and calibration factor structs */
     locality_data locality = {
         .lat_deg  = asReal(latitude_degrees_sexp),
         .long_deg = asReal(longitude_degrees_sexp),
@@ -249,6 +287,8 @@ SEXP c_simulate_column(
         .l_space = asReal(drain_spacing_mm_sexp),
         .tiled   = (asLogical(is_tiled_sexp) == TRUE)
     };
+    calibration_factors model_calibration_factors;
+    initialize_calibration_factors_from_r(calibration_factors_sexp, &model_calibration_factors);
 
     /* Allocate protected R output vectors for daily diagnostic time series */
     SEXP zone_one_moisture_sexp     = PROTECT(allocVector(REALSXP, day_count));
@@ -281,7 +321,13 @@ SEXP c_simulate_column(
             .crop          = (CROP_OPTIONS)crop_enum_values[day_index]
         };
 
-        process_water_state(&soil_state, &daily_forcing, &drainage_geometry, &locality);
+        process_water_state(
+            &soil_state,
+            &daily_forcing,
+            &drainage_geometry,
+            &locality,
+            &model_calibration_factors
+        );
 
         zone_one_moisture_out[day_index]   = soil_state.zone_water_mm[ZONE_1_INDEX] / zone_one_thickness_mm;
         zone_two_moisture_out[day_index]   = soil_state.zone_water_mm[ZONE_2_INDEX] / zone_two_thickness_mm;
@@ -330,7 +376,8 @@ SEXP c_create_td_ud_timeline(
     SEXP latitude_degrees_sexp,
     SEXP longitude_degrees_sexp,
     SEXP state_enum_sexp,
-    SEXP initial_relative_field_capacity_sexp
+    SEXP initial_relative_field_capacity_sexp,
+    SEXP calibration_factors_sexp
 ) {
     /* Validate that all daily forcing vectors share the same length */
     int day_count = length(precipitation_mm_sexp);
@@ -365,6 +412,8 @@ SEXP c_create_td_ud_timeline(
         .long_deg = asReal(longitude_degrees_sexp),
         .state    = (PPR_STATES)asInteger(state_enum_sexp)
     };
+    calibration_factors model_calibration_factors;
+    initialize_calibration_factors_from_r(calibration_factors_sexp, &model_calibration_factors);
 
     /* Allocate contiguous input/output buffers required by create_td_ud_timeline() */
     environ_update * daily_forcing_buffer = (environ_update *)malloc((size_t)day_count * sizeof(environ_update));
@@ -385,7 +434,14 @@ SEXP c_create_td_ud_timeline(
     }
 
     /* Execute paired tiled vs. undrained simulation in C */
-    create_td_ud_timeline(day_count, &soil_state, daily_forcing_buffer, &locality, paired_output_buffer);
+    create_td_ud_timeline(
+        day_count,
+        &soil_state,
+        daily_forcing_buffer,
+        &locality,
+        paired_output_buffer,
+        &model_calibration_factors
+    );
 
     /* Copy contrast metrics into protected R numeric vectors */
     SEXP surface_sat_delta_sexp = PROTECT(allocVector(REALSXP, day_count));

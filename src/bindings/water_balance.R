@@ -76,6 +76,24 @@ DEFAULT_EQUIVALENT_DEPTH_METERS           <- 0.50
 DEFAULT_INITIAL_RELATIVE_FIELD_CAPACITY   <- 0.80
 SCALAR_VECTOR_LENGTH                      <- 1L
 
+# --- Baseline Calibration Factor Defaults (Pre-Calibration Constants) ---
+DEFAULT_KSAT_SCALE                        <- 1.0
+DEFAULT_ET_SCALE                          <- 1.0
+DEFAULT_CAPILLARY_RATE_SCALE              <- 1.0
+DEFAULT_TILE_KSAT_SCALE                   <- 1.0
+DEFAULT_DEEP_PERCOLATION_MM_PER_DAY       <- 1.5
+DEFAULT_SNOW_MELT_FACTOR_MM_PER_C_DAY     <- 3.0
+DEFAULT_MAX_SURFACE_PONDING_MM            <- 0.0
+CALIBRATION_FACTOR_NAMES <- c(
+    "ksat_scale",
+    "et_scale",
+    "cap_rate_scale",
+    "tile_ksat_scale",
+    "deep_perc_mm_day",
+    "melt_factor",
+    "max_surf_pond_mm"
+)
+
 # Module-level state container tracking shared library load status and cached C enums
 WATER_BALANCE_LIBRARY_STATE <- new.env(parent = emptyenv())
 WATER_BALANCE_LIBRARY_STATE$load_state   <- LIBRARY_STATE_UNLOADED
@@ -234,6 +252,58 @@ coerce_state_enum <- function(state_identifier, hydrology_source_directory, bind
     as.integer(state_identifier)
 }
 
+# Return a named list of baseline (uncalibrated) calibration factors matching C defaults
+default_calibration_factors <- function() {
+    list(
+        ksat_scale       = DEFAULT_KSAT_SCALE,
+        et_scale         = DEFAULT_ET_SCALE,
+        cap_rate_scale   = DEFAULT_CAPILLARY_RATE_SCALE,
+        tile_ksat_scale  = DEFAULT_TILE_KSAT_SCALE,
+        deep_perc_mm_day = DEFAULT_DEEP_PERCOLATION_MM_PER_DAY,
+        melt_factor      = DEFAULT_SNOW_MELT_FACTOR_MM_PER_C_DAY,
+        max_surf_pond_mm = DEFAULT_MAX_SURFACE_PONDING_MM
+    )
+}
+
+# Validate and pack calibration factors (NULL, partial named list, or named vector) into C slot order
+pack_calibration_factors <- function(calibration_factors = NULL) {
+    resolved_factors <- default_calibration_factors()
+
+    if (!is.null(calibration_factors)) {
+        provided_list  <- as.list(calibration_factors)
+        provided_names <- names(provided_list)
+        if (is.null(provided_names) || any(!nzchar(provided_names))) {
+            stop(sprintf(
+                "calibration_factors must be a named list or named numeric vector using keys: %s.",
+                paste(CALIBRATION_FACTOR_NAMES, collapse = ", ")
+            ))
+        }
+
+        unknown_names <- setdiff(provided_names, CALIBRATION_FACTOR_NAMES)
+        if (length(unknown_names) > 0L) {
+            stop(sprintf(
+                "Unknown calibration_factors field(s): %s (expected subset of: %s).",
+                paste(unknown_names, collapse = ", "),
+                paste(CALIBRATION_FACTOR_NAMES, collapse = ", ")
+            ))
+        }
+
+        # Override baseline defaults with any caller-supplied calibration values
+        for (factor_name in provided_names) {
+            factor_value <- as.double(provided_list[[factor_name]])
+            if (length(factor_value) != SCALAR_VECTOR_LENGTH || !is.finite(factor_value) || factor_value < 0.0) {
+                stop(sprintf(
+                    "calibration_factors[['%s']] must be a single finite non-negative number.",
+                    factor_name
+                ))
+            }
+            resolved_factors[[factor_name]] <- factor_value
+        }
+    }
+
+    as.double(vapply(CALIBRATION_FACTOR_NAMES, function(factor_name) resolved_factors[[factor_name]], numeric(1L)))
+}
+
 # Run a single-column daily C water-balance simulation (tiled or untiled)
 simulate_soil_column <- function(
     precipitation_millimeters,
@@ -253,17 +323,19 @@ simulate_soil_column <- function(
     drain_spacing_meters            = DEFAULT_DRAIN_SPACING_METERS,
     equivalent_depth_meters         = DEFAULT_EQUIVALENT_DEPTH_METERS,
     initial_relative_field_capacity = DEFAULT_INITIAL_RELATIVE_FIELD_CAPACITY,
+    calibration_factors             = NULL,
     hydrology_source_directory      = WATER_BALANCE_DEFAULT_HYDROLOGY_DIRECTORY,
     bindings_directory              = WATER_BALANCE_DEFAULT_BINDINGS_DIRECTORY
 ) {
-    # Ensure the compiled C library is loaded and normalize scalar/state inputs
+    # Ensure the compiled C library is loaded and normalize scalar, state, and calibration inputs
     load_water_balance_library(
         hydrology_source_directory = hydrology_source_directory,
         bindings_directory         = bindings_directory
     )
-    day_count         <- length(precipitation_millimeters)
-    daily_crop_enums  <- expand_daily_crop_enums(crop_enum_codes, day_count)
-    state_enum_value  <- coerce_state_enum(state_identifier, hydrology_source_directory, bindings_directory)
+    day_count                  <- length(precipitation_millimeters)
+    daily_crop_enums           <- expand_daily_crop_enums(crop_enum_codes, day_count)
+    state_enum_value           <- coerce_state_enum(state_identifier, hydrology_source_directory, bindings_directory)
+    packed_calibration_factors <- pack_calibration_factors(calibration_factors)
 
     # Dispatch simulation to C (converting tile geometry from meters to millimeters)
     simulation_result <- .Call(
@@ -284,7 +356,8 @@ simulate_soil_column <- function(
         as.double(drain_depth_meters * MILLIMETERS_PER_METER),
         as.double(drain_spacing_meters * MILLIMETERS_PER_METER),
         as.double(equivalent_depth_meters * MILLIMETERS_PER_METER),
-        as.double(initial_relative_field_capacity)
+        as.double(initial_relative_field_capacity),
+        packed_calibration_factors
     )
 
     as.data.frame(simulation_result)
@@ -305,17 +378,19 @@ run_tiled_vs_undrained_timeline <- function(
     longitude_degrees,
     state_identifier,
     initial_relative_field_capacity = DEFAULT_INITIAL_RELATIVE_FIELD_CAPACITY,
+    calibration_factors             = NULL,
     hydrology_source_directory      = WATER_BALANCE_DEFAULT_HYDROLOGY_DIRECTORY,
     bindings_directory              = WATER_BALANCE_DEFAULT_BINDINGS_DIRECTORY
 ) {
-    # Ensure the compiled C library is loaded and normalize scalar/state inputs
+    # Ensure the compiled C library is loaded and normalize scalar, state, and calibration inputs
     load_water_balance_library(
         hydrology_source_directory = hydrology_source_directory,
         bindings_directory         = bindings_directory
     )
-    day_count        <- length(precipitation_millimeters)
-    daily_crop_enums <- expand_daily_crop_enums(crop_enum_codes, day_count)
-    state_enum_value <- coerce_state_enum(state_identifier, hydrology_source_directory, bindings_directory)
+    day_count                  <- length(precipitation_millimeters)
+    daily_crop_enums           <- expand_daily_crop_enums(crop_enum_codes, day_count)
+    state_enum_value           <- coerce_state_enum(state_identifier, hydrology_source_directory, bindings_directory)
+    packed_calibration_factors <- pack_calibration_factors(calibration_factors)
 
     # Dispatch paired tiled vs. undrained contrast run to C
     timeline_result <- .Call(
@@ -332,7 +407,8 @@ run_tiled_vs_undrained_timeline <- function(
         as.double(latitude_degrees),
         as.double(longitude_degrees),
         state_enum_value,
-        as.double(initial_relative_field_capacity)
+        as.double(initial_relative_field_capacity),
+        packed_calibration_factors
     )
 
     as.data.frame(timeline_result)
