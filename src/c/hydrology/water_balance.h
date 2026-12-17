@@ -73,6 +73,15 @@ typedef struct calibration_factors {
     double max_surf_pond_mm; // Varies how much surface water may persist betwen days
 } calibration_factors;
 
+// Value inspection for calibration or debugging
+typedef struct inspection_vals {
+    double tile_flow_mm; // Tile water outflow
+    double deep_perc_mm; // Deep percolation outflow
+    double evap_loss_mm; // Water lost to evaporation
+    double tran_loss_mm; // Water lost to transpiration
+    double surf_loss_mm; // Water lost to runoff
+} inspection_vals;
+
 /*
 ** Functions
 */
@@ -87,15 +96,15 @@ void process_precipitation(soil_column_state * soil_state, const environ_update 
 
 void process_infiltration(soil_column_state * soil_state, const calibration_factors * cal_fact); // zone_params should be passed after slicing, from Luo et al. (2012)
 
-void process_percolation(soil_column_state * soil_state, const environ_update * environ, const calibration_factors * cal_fact);
+void process_percolation(soil_column_state * soil_state, const environ_update * environ, const calibration_factors * cal_fact, inspection_vals * insp_vals);
 
-void process_tile_drainage(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom, const calibration_factors * cal_fact);
+void process_tile_drainage(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom, const calibration_factors * cal_fact, inspection_vals * insp_vals);
 
-void process_evapotranspiration(soil_column_state * soil_state, const environ_update * environ, const locality_data * locality, const calibration_factors * cal_fact);
+void process_evapotranspiration(soil_column_state * soil_state, const environ_update * environ, const locality_data * locality, const calibration_factors * cal_fact, inspection_vals * insp_vals);
 
 void process_capillary_action(soil_column_state * soil_state, const environ_update * environ, const calibration_factors * cal_fact);
 
-void process_water_state(soil_column_state * soil_state, const environ_update * environ_array, const tile_geometry * tile_geom, const locality_data * locality, const calibration_factors * cal_fact);
+void process_water_state(soil_column_state * soil_state, const environ_update * environ_array, const tile_geometry * tile_geom, const locality_data * locality, const calibration_factors * cal_fact, inspection_vals * insp_vals);
 
 void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const environ_update * environ_array, const locality_data * locality, wb_outputs * outputs, const calibration_factors * cal_fact);
 
