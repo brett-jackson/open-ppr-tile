@@ -1,0 +1,261 @@
+{
+  "AAFC_RISMA": {
+    "development": [
+      "RISMA_MB10",
+      "RISMA_MB11",
+      "RISMA_MB12",
+      "RISMA_MB13",
+      "RISMA_MB14",
+      "RISMA_MB15",
+      "RISMA_MB16",
+      "RISMA_MB17",
+      "RISMA_MB18",
+      "RISMA_MB19",
+      "RISMA_MB20",
+      "RISMA_MB21",
+      "RISMA_MB22",
+      "RISMA_MB23",
+      "RISMA_MB24",
+      "RISMA_MB25",
+      "RISMA_MB26"
+    ],
+    "holdout": [
+      "RISMA_CEF1",
+      "RISMA_MB1",
+      "RISMA_MB2",
+      "RISMA_MB3",
+      "RISMA_MB4",
+      "RISMA_MB5",
+      "RISMA_MB6",
+      "RISMA_MB7",
+      "RISMA_MB8",
+      "RISMA_MB9",
+      "RISMA_ON2",
+      "RISMA_ON3",
+      "RISMA_ON4",
+      "RISMA_ON5",
+      "RISMA_ON6",
+      "RISMA_SK1",
+      "RISMA_SK2",
+      "RISMA_SK3",
+      "RISMA_SK4"
+    ]
+  },
+  "ISUSM": {
+    "development": [
+      "AEEI4",
+      "AHDI4",
+      "AHTI4",
+      "AKCI4",
+      "AMFI4",
+      "BOOI4",
+      "CHAI4",
+      "CIRI4",
+      "CRFI4",
+      "CSII4",
+      "DOCI4",
+      "FRUI4",
+      "GREI4",
+      "GVNI4",
+      "KNAI4",
+      "MCSI4",
+      "NASI4",
+      "NWLI4",
+      "OKLI4",
+      "REFI4"
+    ],
+    "holdout": [
+      "BNKI4",
+      "CAMI4",
+      "CNAI4",
+      "DONI4",
+      "OSTI4",
+      "SBEI4",
+      "TPOI4",
+      "WMNI4",
+      "WTPI4"
+    ]
+  },
+  "LTAR_ECB_WQ": {
+    "development": [
+      "Farm_A",
+      "Farm_B"
+    ],
+    "holdout": [
+      "Farm_C"
+    ]
+  },
+  "Montana_Mesonet": {
+    "development": [
+      "acebowma",
+      "acebrady",
+      "acebynum",
+      "acecoffe",
+      "acefores",
+      "acehavre",
+      "acemocca",
+      "acemosnw",
+      "acesacos",
+      "acewarho",
+      "blmhavre",
+      "blmjorda",
+      "ftbentcb",
+      "havrenmt",
+      "lomawood",
+      "mdabench",
+      "mdadagma",
+      "mdagildf",
+      "mdaglasw",
+      "mdaledge",
+      "moccasin",
+      "turekran"
+    ],
+    "holdout": [
+      "acebento",
+      "acechest",
+      "acedupuy",
+      "acelorin",
+      "acematad",
+      "acemidwa",
+      "aceoilmo",
+      "aceroyeg",
+      "acesands",
+      "acescobe",
+      "acesidne",
+      "acesunri",
+      "aceturne",
+      "acevalen",
+      "blmfortp",
+      "blmglnor",
+      "blmglsou",
+      "blmmatad",
+      "blmroyno",
+      "mdabigsa",
+      "mdacasca",
+      "mdachine",
+      "mdachote",
+      "mdafroid",
+      "mdahogel",
+      "mdamalta",
+      "mdaoilmo",
+      "mdapower",
+      "mdascoby"
+    ]
+  },
+  "NOAA_USCRN": {
+    "development": [
+      "IA_Des_Moines_17_E",
+      "SD_Sioux_Falls_14_NNE"
+    ],
+    "holdout": [
+      "MN_Goodridge_12_NNW",
+      "ND_Jamestown_38_WSW",
+      "ND_Northgate_5_ESE",
+      "SD_Aberdeen_35_WNW",
+      "SD_Pierre_24_S"
+    ]
+  },
+  "NRCS_SCAN": {
+    "development": [
+      "2002:MN:SCAN",
+      "2019:MT:SCAN",
+      "2031:IA:SCAN",
+      "2068:IA:SCAN",
+      "2072:SD:SCAN",
+      "2117:MT:SCAN",
+      "2119:MT:SCAN",
+      "581:MT:SCAN",
+      "808:MT:SCAN"
+    ],
+    "holdout": [
+      "2020:ND:SCAN",
+      "2050:MN:SCAN",
+      "2118:MT:SCAN",
+      "2120:MT:SCAN",
+      "2121:MT:SCAN"
+    ]
+  },
+  "NutriNet": {
+    "development": [
+      "DOUGLAS",
+      "KELLEY",
+      "MUDS2",
+      "WQFS"
+    ],
+    "holdout": [
+      "DUDLEY",
+      "NWRF",
+      "ONT_4R",
+      "SUBSURF",
+      "TRO"
+    ]
+  },
+  "Transforming_Drainage": {
+    "development": [
+      "IA_Boone",
+      "IA_Grundy",
+      "IA_Hamilton1",
+      "IA_Hamilton2",
+      "IA_Hamilton3",
+      "IA_Story2",
+      "IA_Tama",
+      "IA_Washington",
+      "IN_Randolph",
+      "IN_Tippecanoe",
+      "MN_Wilkin1",
+      "MN_Wilkin2",
+      "MN_Wilkin3",
+      "MO_Knox1",
+      "MO_Knox2",
+      "MO_Knox3",
+      "MO_Knox4",
+      "MO_Shelby",
+      "NC_Washington",
+      "OH_Auglaize1",
+      "OH_Auglaize2",
+      "OH_Crawford",
+      "OH_Delaware",
+      "OH_VanWert"
+    ],
+    "holdout": [
+      "IA_Story1",
+      "MN_Clay1",
+      "MN_Clay2",
+      "MN_Clay3",
+      "MN_Redwood1",
+      "MN_Redwood2",
+      "MN_Redwood3",
+      "ND_Richland",
+      "OH_Defiance1",
+      "OH_Defiance2",
+      "OH_Fulton",
+      "OH_Hardin1",
+      "OH_Hardin2",
+      "OH_Henry",
+      "SD_Clay"
+    ]
+  },
+  "USGS_EOF_Tile": {
+    "development": [
+      "411228084541702",
+      "411229084541102",
+      "424129077495502",
+      "424131077495802",
+      "431112088281000",
+      "431113088281000",
+      "435440087463800",
+      "435449087461400",
+      "435950087572701"
+    ],
+    "holdout": [
+      "0414826503",
+      "0414826545",
+      "405051083391001",
+      "441520088045002",
+      "442945087354100",
+      "443014087362500",
+      "444037087265601",
+      "445014088183601"
+    ]
+  }
+}
