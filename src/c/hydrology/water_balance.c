@@ -249,39 +249,39 @@ void process_evapotranspiration(soil_column_state * soil_state, const environ_up
     double trn_max = crop_ET * cover;         // Possible transpiration
     
     // FAO-56 (73-74): Surface evap from readily evaporable water (REW)
-    double surf_d = zp->lower_depth_mm[0] - zp->upper_depth_mm[0]; // Surface depth
-    double f_cap1 = zp->v_field_cap[0] * surf_d; // Field capacity mm
-    double wp_hf1 = 0.5 * zp->v_wilt_point[0] * surf_d; // (73)
-    double tew    = fmax(FLOAT_EPS, f_cap1 - wp_hf1); // Total evaporable water
-    double rew    = fmin(9.0, 0.4 * tew); // loam/clay-loam FAO-56 Table 19, readily evaporable water
-    double evp_d  = fmax(0.0, f_cap1 - soil_state->zone_water_mm[0]); // Water evaporated in day
-    double coef1  = (evp_d <= rew) ? 1.0 : fmax(0.0, (tew - evp_d) / fmax(FLOAT_EPS, tew - rew)); // Evap reduction coefficient
-    double e_adj  = fmin(fmax(0.0, soil_state->zone_water_mm[0] - wp_hf1), evp_max * coef1); // Adjusted evap from max, capped by water evaporability
+    double zone_1_depth_mm  = zp->lower_depth_mm[0] - zp->upper_depth_mm[0]; // Surface depth
+    double zone_1_fc_mm     = zp->v_field_cap[0] * zone_1_depth_mm; // Field capacity mm
+    double zone_1_wp_adj_mm = 0.5 * zp->v_wilt_point[0] * zone_1_depth_mm; // (73)
+    double zone_1_tew_mm    = fmax(FLOAT_EPS, zone_1_fc_mm - zone_1_wp_adj_mm); // Total evaporable water
+    double zone_1_rew_mm    = fmin(9.0, 0.4 * zone_1_tew_mm); // loam/clay-loam FAO-56 Table 19, readily evaporable water
+    double max_evap_mm_day  = fmax(0.0, zone_1_fc_mm - soil_state->zone_water_mm[0]); // Water evaporated in day
+    double evap_adj_factor  = (max_evap_mm_day <= zone_1_rew_mm) ? 1.0 : fmax(0.0, (zone_1_tew_mm - max_evap_mm_day) / fmax(FLOAT_EPS, zone_1_tew_mm - zone_1_rew_mm)); // Evap reduction coefficient
+    double evap_adjusted_mm = fmin(fmax(0.0, soil_state->zone_water_mm[0] - zone_1_wp_adj_mm), evp_max * evap_adj_factor); // Adjusted evap from max, capped by water evaporability
 
     // FAO-56 (82-84): Root-zone transpiration
-    double root_d = zr_interp(locality->state, environ->crop, environ->day_of_year) * MM_PER_M;// Root depth interpolation, millimeters
-    double sub_h  = zp->lower_depth_mm[1] - zp->upper_depth_mm[1]; // Zone 2 height
-    double root_f = fmin(fmax(0.0, (root_d - zp->upper_depth_mm[1]) / sub_h), 1.0); // Fraction of top zone occupied by root depth
-    double f_cap2 = zp->v_field_cap[1]  * sub_h; // Potential water up to field capacity in zone 2
-    double wp_hf2 = zp->v_wilt_point[1] * sub_h; // Potential water up to weeping point in zone 2
-    double taw    = fmax(FLOAT_EPS, f_cap2 - wp_hf2) * root_f; // Total available water, modified by expected root depth
-    double raw    = p_depl * taw;
-    double trn_d  = fmax(0.0, f_cap2 - soil_state->zone_water_mm[1]); // Depletion from transpiration of root zone mm
-    double coef2  = 0.0; // RAW modifier for transpiration
-    if(trn_d <= raw) // Case where transpiration is not limited by readily available water
+    double crop_root_depth_mm = zr_interp(locality->state, environ->crop, environ->day_of_year) * MM_PER_M;// Root depth interpolation, millimeters
+    double zone_2_height_mm   = zp->lower_depth_mm[1] - zp->upper_depth_mm[1]; // Zone 2 height
+    double zone_1_root_frac   = fmin(fmax(0.0, (crop_root_depth_mm - zp->upper_depth_mm[1]) / zone_2_height_mm), 1.0); // Fraction of top zone occupied by root depth
+    double zone_2_max_fc_mm   = zp->v_field_cap[1]  * zone_2_height_mm; // Potential water up to field capacity in zone 2
+    double zone_2_max_wp_mm   = zp->v_wilt_point[1] * zone_2_height_mm; // Potential water up to weeping point in zone 2
+    double zone_2_taw_mm      = fmax(FLOAT_EPS, zone_2_max_fc_mm - zone_2_max_wp_mm) * zone_1_root_frac; // Total available water, modified by expected root depth
+    double zone_2_raw_mm      = p_depl * zone_2_taw_mm; // Depletion factor from crop table lookup
+    double max_transpire_mm   = fmax(0.0, zone_2_max_fc_mm - soil_state->zone_water_mm[1]); // Depletion from transpiration of root zone mm
+    double trans_avail_mod    = 0.0; // RAW modifier for transpiration
+    if(max_transpire_mm <= zone_2_raw_mm) // Case where transpiration is not limited by readily available water
     {
-        coef2 = 1.0; // Use up all transpiration potential
+        trans_avail_mod = 1.0; // Use up all transpiration potential
     }
     else
     {
-        coef2 = fmax(0.0, (taw - trn_d) / fmax(FLOAT_EPS, taw - raw)); // Use up all RAW and fractional TAW
+        trans_avail_mod = fmax(0.0, (zone_2_taw_mm - max_transpire_mm) / fmax(FLOAT_EPS, zone_2_taw_mm - zone_2_raw_mm)); // Use up all RAW and fractional TAW
     }
-    double root_avail = fmin(fmax(0.0, soil_state->zone_water_mm[1] - wp_hf2), fmax(0.0, taw - trn_d)); // Water available to roots, limited by water above weeping potential
-    double t_adj      = fmin(root_avail, trn_max * coef2); // Adjusted transpiration from max, capped by root availability
+    double root_avail_mm = fmin(fmax(0.0, soil_state->zone_water_mm[1] - zone_2_max_wp_mm), fmax(0.0, zone_2_taw_mm - max_transpire_mm)); // Water available to roots, limited by water above weeping potential
+    double trans_adj_mm  = fmin(root_avail_mm, trn_max * trans_avail_mod); // Adjusted transpiration from max, capped by root availability
 
     // FINALLY remove ET for the day
-    soil_state->zone_water_mm[0] -= e_adj;
-    soil_state->zone_water_mm[1] -= t_adj;
+    soil_state->zone_water_mm[0] -= evap_adjusted_mm;
+    soil_state->zone_water_mm[1] -= trans_adj_mm;
 }
 
 // Process unsaturated capillary moving into surface zone
@@ -293,45 +293,47 @@ void process_capillary_action(soil_column_state * soil_state, const environ_upda
 
     // Geometry of first two zones
     const zone_parameters * zp = soil_state->zone_params;
-    double surf_d = zp->lower_depth_mm[0] - zp->upper_depth_mm[0];
-    double sub_d  = zp->lower_depth_mm[1] - zp->upper_depth_mm[1];
-    double avg_d = 0.5 * (surf_d + sub_d); // Distance between center of each zone
+    double zone_1_depth_mm = zp->lower_depth_mm[0] - zp->upper_depth_mm[0];
+    double zone_2_depth_mm  = zp->lower_depth_mm[1] - zp->upper_depth_mm[1];
+    double zone_center_diff_mm = 0.5 * (zone_1_depth_mm + zone_2_depth_mm); // Distance between center of each zone
 
     // Volumetric water
-    double v_1 = soil_state->zone_water_mm[0] / surf_d;
-    double v_2 = soil_state->zone_water_mm[1] / sub_d;
+    double zone_1_water_vol = soil_state->zone_water_mm[0] / zone_1_depth_mm;
+    double zone_2_water_vol = soil_state->zone_water_mm[1] / zone_2_depth_mm;
 
     // Campbell (1974) matric potential from water volume, solve for b 
     // psi = psi_e * (v / v_sat) ^ -b
-    double psi    = 1500.0; // Wilting point matric potential
-    double psi_e  = 33.0;   // Field capacity matric potential
-    double b_surf = log(psi/psi_e) / log(fmax(1.01, zp->v_field_cap[0] / fmax(FLOAT_EPS, zp->v_wilt_point[0])));
-    double b_sub  = log(psi/psi_e) / log(fmax(1.01, zp->v_field_cap[1] / fmax(FLOAT_EPS, zp->v_wilt_point[1])));
+    double wp_pressure_psi     = 1500.0; // Wilting point matric potential (root uptake prohibitive pressure)
+    double fc_pressure_psi     = 33.0;   // Field capacity matric potential (atmospheric pressure)
+    double zone_1_pressure_exp = log(wp_pressure_psi/fc_pressure_psi) / log(fmax(1.01, zp->v_field_cap[0] / fmax(FLOAT_EPS, zp->v_wilt_point[0])));
+    double zone_2_pressure_exp = log(wp_pressure_psi/fc_pressure_psi) / log(fmax(1.01, zp->v_field_cap[1] / fmax(FLOAT_EPS, zp->v_wilt_point[1])));
 
     // Can now use pressure from mm H2O
-    double psi_e_fc =  3365.0; // mm H20
-    double psi_surf = -psi_e_fc * pow(fmax(v_1, 0.5 * zp->v_wilt_point[0]) / zp->v_field_cap[0], -b_surf);
-    double psi_sub  = -psi_e_fc * pow(fmax(v_2, 0.5 * zp->v_wilt_point[1]) / zp->v_field_cap[1], -b_sub);
-    double gradient = (psi_sub - psi_surf) / avg_d - 1.0; // gradient from Darcy
-    if (gradient <= 0.0) return;
+    double fc_pressure_mmH2O   = 3365.0; // mm H20 (water height equivalent of atmospheric pressure)
+    double zone_1_pressure_psi = -fc_pressure_mmH2O * pow(fmax(zone_1_water_vol, 0.5 * zp->v_wilt_point[0]) / zp->v_field_cap[0], -zone_1_pressure_exp);
+    double zone_2_pressure_psi = -fc_pressure_mmH2O * pow(fmax(zone_2_water_vol, 0.5 * zp->v_wilt_point[1]) / zp->v_field_cap[1], -zone_2_pressure_exp);
+    double pressure_gradient   = (zone_2_pressure_psi - zone_1_pressure_psi) / zone_center_diff_mm - 1.0; // pressure_gradient from Darcy
+    if (pressure_gradient <= 0.0) return; // Invalid capillary pressure
 
     // Campbell unsaturated hydraulic conductivity K = Ksat * (v / v_sat)^(2b + 3)
-    double k1_sat = fmax(0.0, zp->k_saturated[0] * (S_PER_DAY / UM_PER_MM));
-    double k2_sat = fmax(0.0, zp->k_saturated[1] * (S_PER_DAY / UM_PER_MM));
-    double k_uns1 = k1_sat * pow(fmin(v_1, zp->v_saturated[0]) / zp->v_saturated[0], 2.0 * b_surf + 3.0);
-    double k_uns2 = k2_sat * pow(fmin(v_2, zp->v_saturated[1]) / zp->v_saturated[1], 2.0 * b_sub + 3.0);
+    double zone_1_k_sat_mm_day   = fmax(0.0, zp->k_saturated[0] * (S_PER_DAY / UM_PER_MM));
+    double zone_2_k_sat_mm_day   = fmax(0.0, zp->k_saturated[1] * (S_PER_DAY / UM_PER_MM));
+    double zone_1_k_unsat_mm_day = zone_1_k_sat_mm_day * pow(fmin(zone_1_water_vol, zp->v_saturated[0]) / zp->v_saturated[0], 2.0 * zone_1_pressure_exp + 3.0);
+    double zone_2_k_unsat_mm_day = zone_2_k_sat_mm_day * pow(fmin(zone_2_water_vol, zp->v_saturated[1]) / zp->v_saturated[1], 2.0 * zone_2_pressure_exp + 3.0);
 
-    // Get equivalent conductivity
-    double k_eq = avg_d / ((0.5 * surf_d) / fmax(1e-12, k_uns1) + (0.5 * sub_d) / fmax(1e-12, k_uns2));
-    double q_up = k_eq * gradient;
+    // Get equivalent conductivity to find capillary flow rate
+    double path_k_equivalent    = zone_center_diff_mm / ((0.5 * zone_1_depth_mm) / fmax(1e-12, zone_1_k_unsat_mm_day) + (0.5 * zone_2_depth_mm) / fmax(1e-12, zone_2_k_unsat_mm_day));
+    double cap_flow_rate_mm_day = path_k_equivalent * pressure_gradient;
 
-    // Hydrostatic equilibrium
-    double v_1_eq  = fmin(zp->v_saturated[0], zp->v_field_cap[0] * pow((-psi_sub + avg_d) / psi_e_fc, -1.0 / b_surf));
-    double cap_mm = fmin(q_up, fmin(fmax(0.0, (v_1_eq - v_1) * surf_d),
-                                    fmax(0.0, soil_state->zone_water_mm[1] - zp->v_wilt_point[1] * sub_d)));
+    // Hydrostatic equilibrium: find water extent that would balance capillary and atmospheric pressure
+    double zone_1_vol_static_mm = fmin(zp->v_saturated[0], zp->v_field_cap[0] * pow((-zone_2_pressure_psi + zone_center_diff_mm) / fc_pressure_mmH2O, -1.0 / zone_1_pressure_exp));
+    // Actually capillary flow: cap potential water extent by flow rate and empty space available
+    double capillary_flow_mm    = fmin(cap_flow_rate_mm_day, fmin(fmax(0.0, (zone_1_vol_static_mm - zone_1_water_vol) * zone_1_depth_mm),
+                                    fmax(0.0, soil_state->zone_water_mm[1] - zp->v_wilt_point[1] * zone_2_depth_mm)));
 
-    soil_state->zone_water_mm[1] -= cap_mm;
-    soil_state->zone_water_mm[0] += cap_mm;
+    // Move the water
+    soil_state->zone_water_mm[1] -= capillary_flow_mm;
+    soil_state->zone_water_mm[0] += capillary_flow_mm;
 
 }
 
