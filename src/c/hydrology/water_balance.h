@@ -62,6 +62,17 @@ typedef struct wb_outputs {
     double table_d_delt_m;
 } wb_outputs;
 
+// Calibration factors
+typedef struct calibration_factors {
+    double ksat_scale;       // Scales soil hydraulic conductivity universally (when not interacting with tile_ksat_scale)
+    double et_scale;         // Scales crop evapotranspiration
+    double cap_rate_scale;   // Scales capillary flow rate
+    double tile_ksat_scale;  // Scales tile hydraulic conductivity
+    double deep_perc_mm_day; // Varies deep percolation rate
+    double melt_factor;      // Varies snow melt factor (mm/degC/day)
+    double max_surf_pond_mm; // Varies how much surface water may persist betwen days
+} calibration_factors;
+
 /*
 ** Functions
 */
@@ -74,18 +85,18 @@ void process_snow_melt(soil_column_state * soil_state, const environ_update * en
 
 void process_precipitation(soil_column_state * soil_state, const environ_update * environ);
 
-void process_infiltration(soil_column_state * soil_state); // zone_params should be passed after slicing, from Luo et al. (2012)
+void process_infiltration(soil_column_state * soil_state, const calibration_factors * cal_fact); // zone_params should be passed after slicing, from Luo et al. (2012)
 
-void process_percolation(soil_column_state * soil_state, const environ_update * environ);
+void process_percolation(soil_column_state * soil_state, const environ_update * environ, const calibration_factors * cal_fact);
 
-void process_tile_drainage(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom);
+void process_tile_drainage(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom, const calibration_factors * cal_fact);
 
-void process_evapotranspiration(soil_column_state * soil_state, const environ_update * environ, const locality_data * locality);
+void process_evapotranspiration(soil_column_state * soil_state, const environ_update * environ, const locality_data * locality, const calibration_factors * cal_fact);
 
-void process_capillary_action(soil_column_state * soil_state, const environ_update * environ);
+void process_capillary_action(soil_column_state * soil_state, const environ_update * environ, const calibration_factors * cal_fact);
 
-void process_water_state(soil_column_state * soil_state, const environ_update * environ_array, const tile_geometry * tile_geom, const locality_data * locality);
+void process_water_state(soil_column_state * soil_state, const environ_update * environ_array, const tile_geometry * tile_geom, const locality_data * locality, const calibration_factors * cal_fact);
 
-void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const environ_update * environ_array, const locality_data * locality, wb_outputs * outputs);
+void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const environ_update * environ_array, const locality_data * locality, wb_outputs * outputs, const calibration_factors * cal_fact);
 
 #endif

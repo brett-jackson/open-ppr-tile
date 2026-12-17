@@ -90,7 +90,7 @@ void process_precipitation(soil_column_state * soil_state, const environ_update 
 }
 
 // Get infiltration and runoff using current surface water state
-void process_infiltration(soil_column_state * soil_state)
+void process_infiltration(soil_column_state * soil_state, const calibration_factors * cal_factors)
 {
     // Convenient pointer for zone parameters
     zone_parameters * zone_params = soil_state->zone_params;
@@ -108,7 +108,7 @@ void process_infiltration(soil_column_state * soil_state)
             return;
         }
         // Find how much water this zone can conduct during this timestep, mm per day
-        double rate_cap_mm   = zone_params->k_saturated[zone] * (S_PER_DAY/UM_PER_MM);
+        double rate_cap_mm   = zone_params->k_saturated[zone] * cal_factors->ksat_scale * (S_PER_DAY/UM_PER_MM);
         // Get saturation capacity of zone, mm equivalent
         double sat_cap_mm    = zone_params->v_saturated[zone] * (zone_height_mm);
         // Water that can be added before full saturation
@@ -134,7 +134,7 @@ void process_infiltration(soil_column_state * soil_state)
 
 // I would love to use Richards' equation for this, but it isn't justified by the time resolution (even at 1 hour probably)
 // Process water above field capacity
-void process_percolation(soil_column_state * soil_state, const environ_update * environ)
+void process_percolation(soil_column_state * soil_state, const environ_update * environ, const calibration_factors * cal_factors)
 {
     // Convenient pointer for zone parameters
     const zone_parameters * zp = soil_state->zone_params;
@@ -156,7 +156,7 @@ void process_percolation(soil_column_state * soil_state, const environ_update * 
         if (drainable_mm <= 0.0) continue; // Nothing to do
         // Get day's worth of drainage from Neitsch et al., 2011
         double sat_cap_mm   = zp->v_saturated[zone] * zone_height_mm;
-        double conduct_mm   = fmax(0.0, zp->k_saturated[zone] * (S_PER_DAY / UM_PER_MM)); // mm/day
+        double conduct_mm   = fmax(0.0, zp->k_saturated[zone] * cal_factors->ksat_scale * (S_PER_DAY / UM_PER_MM)); // mm/day
         double drain_cap_mm = fmax(1e-6, sat_cap_mm - field_cap_mm);                               // mm
         double drainage_mm  = drainable_mm * (1.0 - exp(-fmin(20.0, conduct_mm / drain_cap_mm)));  // fmin to prevent divide by tiny number
         // Process percolation out of zone
@@ -174,7 +174,7 @@ void process_percolation(soil_column_state * soil_state, const environ_update * 
         else // Deep drainage into glacial till or whatnot
         {
             // Perform the percolation
-            double percolate_mm = fmin(drainage_mm, DEEP_DRAIN); // Amount that percolates
+            double percolate_mm = fmin(drainage_mm, cal_factors->deep_perc_mm_day); // Amount that percolates
             soil_state->zone_water_mm[zone]     -= percolate_mm; // Percolate out of current zone
         }
     }
@@ -182,7 +182,7 @@ void process_percolation(soil_column_state * soil_state, const environ_update * 
 }
 
 // Use Hooghoudt to find tile effect
-void process_tile_drainage(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom)
+void process_tile_drainage(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom, const calibration_factors * cal_factors)
 {
     // Convenient pointer for zone parameters
     const zone_parameters * zp = soil_state->zone_params;
@@ -197,7 +197,7 @@ void process_tile_drainage(soil_column_state * soil_state, const environ_update 
     double tbl_depth_mm = get_water_table_depth_mm(soil_state, &tbl_zone);
     double hydr_head_mm = tile_geom->d_cl - tbl_depth_mm;
     if(hydr_head_mm <= 0.0) return; // If water table is not above tile, no drainage occurs
-    double k_mm_day = zp->k_saturated[drain_zone] * (S_PER_DAY/UM_PER_MM);
+    double k_mm_day = zp->k_saturated[drain_zone] * cal_factors->tile_ksat_scale * (S_PER_DAY/UM_PER_MM); // Don't use ksat calibration factor here, it will entangle the effect of tile_ksat_scale
 
     // Compute Hooghoudt drainage rate
     double hoog_num     = 8.0 * k_mm_day * tile_geom->d_eq * hydr_head_mm +
@@ -215,7 +215,7 @@ void process_tile_drainage(soil_column_state * soil_state, const environ_update 
 }
 
 // Following FAO-56 and Hargreaves & Samani, 1985
-void process_evapotranspiration(soil_column_state * soil_state, const environ_update * environ, const locality_data * locality)
+void process_evapotranspiration(soil_column_state * soil_state, const environ_update * environ, const locality_data * locality, const calibration_factors * cal_factors)
 {
     // Exit if frozen
     double mean_temp_degC = (environ->min_temp_degC + environ->max_temp_degC) / 2.0;
@@ -234,7 +234,7 @@ void process_evapotranspiration(soil_column_state * soil_state, const environ_up
     double sol_rad_evap   = sol_rad_flux / FLUX_TO_VAP;
     double ref_ET         = fmax(0, 0.0023 * sol_rad_evap * (mean_temp_degC + 17.8) * sqrt(fmax(0.0, environ->max_temp_degC - environ->min_temp_degC)));
     double crop_Kc        = kc_interp(locality->state, environ->crop, environ->day_of_year); //
-    double crop_ET        = ref_ET * crop_Kc;
+    double crop_ET        = ref_ET * crop_Kc * cal_factors->et_scale;
 
     // Get the max height and kc to find difference with bare soil
     const zone_parameters * zp = soil_state->zone_params;
@@ -285,7 +285,7 @@ void process_evapotranspiration(soil_column_state * soil_state, const environ_up
 }
 
 // Process unsaturated capillary moving into surface zone
-void process_capillary_action(soil_column_state * soil_state, const environ_update * environ)
+void process_capillary_action(soil_column_state * soil_state, const environ_update * environ, const calibration_factors * cal_factors)
 {
     // No frozen capillary flow
     double mean_temp_degC = (environ->min_temp_degC + environ->max_temp_degC) / 2.0;
@@ -316,14 +316,14 @@ void process_capillary_action(soil_column_state * soil_state, const environ_upda
     if (pressure_gradient <= 0.0) return; // Invalid capillary pressure
 
     // Campbell unsaturated hydraulic conductivity K = Ksat * (v / v_sat)^(2b + 3)
-    double zone_1_k_sat_mm_day   = fmax(0.0, zp->k_saturated[0] * (S_PER_DAY / UM_PER_MM));
-    double zone_2_k_sat_mm_day   = fmax(0.0, zp->k_saturated[1] * (S_PER_DAY / UM_PER_MM));
+    double zone_1_k_sat_mm_day   = fmax(0.0, zp->k_saturated[0] * cal_factors->ksat_scale * (S_PER_DAY / UM_PER_MM));
+    double zone_2_k_sat_mm_day   = fmax(0.0, zp->k_saturated[1] * cal_factors->ksat_scale * (S_PER_DAY / UM_PER_MM));
     double zone_1_k_unsat_mm_day = zone_1_k_sat_mm_day * pow(fmin(zone_1_water_vol, zp->v_saturated[0]) / zp->v_saturated[0], 2.0 * zone_1_pressure_exp + 3.0);
     double zone_2_k_unsat_mm_day = zone_2_k_sat_mm_day * pow(fmin(zone_2_water_vol, zp->v_saturated[1]) / zp->v_saturated[1], 2.0 * zone_2_pressure_exp + 3.0);
 
     // Get equivalent conductivity to find capillary flow rate
     double path_k_equivalent    = zone_center_diff_mm / ((0.5 * zone_1_depth_mm) / fmax(1e-12, zone_1_k_unsat_mm_day) + (0.5 * zone_2_depth_mm) / fmax(1e-12, zone_2_k_unsat_mm_day));
-    double cap_flow_rate_mm_day = path_k_equivalent * pressure_gradient;
+    double cap_flow_rate_mm_day = path_k_equivalent * pressure_gradient * cal_factors->cap_rate_scale;
 
     // Hydrostatic equilibrium: find water extent that would balance capillary and atmospheric pressure
     double zone_1_vol_stat_frac = fmin(zp->v_saturated[0], zp->v_field_cap[0] * pow((-zone_2_pressure_kPa + zone_center_diff_mm) / fc_pressure_mmH2O, -1.0 / zone_1_pressure_exp));
@@ -338,27 +338,27 @@ void process_capillary_action(soil_column_state * soil_state, const environ_upda
 }
 
 // Process and update soil column state for current timestep
-void process_water_state(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom, const locality_data * locality)
+void process_water_state(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom, const locality_data * locality, const calibration_factors * cal_factors)
 {
     // Update soil column state for this timestep
     // Ordering is NOT commutative
-    process_snow_melt(soil_state, environ, MELT_THRESH, MELT_FACTOR);
+    process_snow_melt(soil_state, environ, MELT_THRESH, cal_factors->melt_factor);
     process_precipitation(soil_state, environ);
-    process_infiltration(soil_state); // Only occurs with standing water (non-freezing)
-    process_percolation(soil_state, environ);
+    process_infiltration(soil_state, cal_factors); // Only occurs with standing water (non-freezing)
+    process_percolation(soil_state, environ, cal_factors);
     if(tile_geom->tiled)
     {
-        process_tile_drainage(soil_state, environ, tile_geom);
+        process_tile_drainage(soil_state, environ, tile_geom, cal_factors);
     }
-    process_evapotranspiration(soil_state, environ, locality);
-    process_capillary_action(soil_state, environ);
+    process_evapotranspiration(soil_state, environ, locality, cal_factors);
+    process_capillary_action(soil_state, environ, cal_factors);
 
-    // Remove runoff here, since it is more visible in case I want to do something with it later
-    soil_state->surface_water_mm = 0.0;
+    // Retain calibrated runoff amount
+    soil_state->surface_water_mm = fmin(soil_state->surface_water_mm, cal_factors->max_surf_pond_mm);
 }
 
 // Create timeline of simulated tile drained and undrained values for a single site
-void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const environ_update * environ_array, const locality_data * locality, wb_outputs * outputs)
+void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, const environ_update * environ_array, const locality_data * locality, wb_outputs * outputs, const calibration_factors * cal_factors)
 {
     // Tile geometry
     const tile_geometry td_tile_geom = {    // td = Tile Drained
@@ -389,8 +389,8 @@ void create_td_ud_timeline(int day_count, const soil_column_state * soil_state, 
         /*
         ** Process tiled and undrained states for this day
         */
-        process_water_state(&td_soil_state, &environ_array[day], &td_tile_geom, locality); // Process tiled state with new inputs
-        process_water_state(&ud_soil_state, &environ_array[day], &ud_tile_geom, locality); // Process undrained state with new inputs
+        process_water_state(&td_soil_state, &environ_array[day], &td_tile_geom, locality, cal_factors); // Process tiled state with new inputs
+        process_water_state(&ud_soil_state, &environ_array[day], &ud_tile_geom, locality, cal_factors); // Process undrained state with new inputs
         
         /*
         ** Calculate saturation fraction for paired states
