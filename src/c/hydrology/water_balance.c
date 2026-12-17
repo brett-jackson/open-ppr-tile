@@ -345,6 +345,9 @@ void process_capillary_action(soil_column_state * soil_state, const environ_upda
 // Process and update soil column state for current timestep
 void process_water_state(soil_column_state * soil_state, const environ_update * environ, const tile_geometry * tile_geom, const locality_data * locality, const calibration_factors * cal_factors, inspection_vals * insp_vals)
 {
+    // Initialize tracked inspection struct values
+    if (insp_vals) *insp_vals = (inspection_vals){0};
+    
     // Update soil column state for this timestep
     // Ordering is NOT commutative
     process_snow_melt(soil_state, environ, MELT_THRESH, cal_factors->melt_factor);
