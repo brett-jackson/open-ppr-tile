@@ -1,0 +1,143 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-landsat",
+  "title": "Landsat 5/7/8/9 Multi-Epoch Spring & Summer Quarter Features (1997-2022)",
+  "description": "5-year epoch Landsat thermal (LST), optical (NDVI, STR moisture), and local low-minus-high relief contrast features per PLSS quarter.",
+  "typical_use": {
+    "local_status": "active_local_and_backed_up",
+    "consumers": [
+      "src/model/dataset_builder.R",
+      "src/model/monotonic_hmm.R",
+      "src/model/train_predict_tile_model.R"
+    ],
+    "restore_cli": "python scripts/restore_from_datapackage.py data/landsat/datapackage.json"
+  },
+  "resources": [
+    {
+      "name": "county_landsat_epoch",
+      "path": "counties/<GEOID>_ls_<EPOCH>.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "unit_key",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "epoch",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "ls_spr_lst",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_spr_str",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_spr_lh_lst",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_sum_ndvi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_sum_lst",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_sum_lh_ndvi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lsw_spr_lst_k",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lsw_spr_ndvi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lsw_spr_str_idx",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lsw_spr_low_high_lst",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lsw_spr_low_high_ndvi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lsw_sum_lst_k",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lsw_sum_ndvi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lsw_sum_str_idx",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lsw_sum_low_high_lst",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lsw_sum_low_high_ndvi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "has_ls",
+            "type": "boolean",
+            "arrow_type": "bool"
+          }
+        ]
+      }
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "drive_folder_url": "https://drive.google.com/drive/folders/1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+    "archives": [
+      {
+        "name": "open-ppr-tile_landsat_2026-12-01.tar.zst",
+        "drive_id": "1u29pcBKhcpTkuRXW7MBBSCI2TuX7xABB",
+        "drive_url": "https://drive.google.com/file/d/1u29pcBKhcpTkuRXW7MBBSCI2TuX7xABB/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 490910568,
+        "modified_utc": "2026-12-01T13:11:58.706Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1u29pcBKhcpTkuRXW7MBBSCI2TuX7xABB --out /tmp/open-ppr-tile_landsat_2026-12-01.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_landsat_2026-12-01.tar.zst -C ."
+      }
+    ]
+  }
+}

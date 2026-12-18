@@ -1,0 +1,49 @@
+{
+  "type": "Catalog",
+  "stac_version": "1.0.0",
+  "id": "open-ppr-tile-data",
+  "title": "open-ppr-tile Geospatial & Hydrologic Data Catalog",
+  "description": "STAC 1.0.0 root catalog linking all spatial collections (radar precipitation, PLSS geometries, Landsat, Sentinel-2, 3DEP terrain) backed up on Google Drive under 07_open-ppr-tile-caches.",
+  "links": [
+    {
+      "rel": "self",
+      "href": "./catalog.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "root",
+      "href": "./catalog.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "child",
+      "href": "./radar_precip/collection.json",
+      "type": "application/json",
+      "title": "PPR Radar Precipitation (MRMS & Stage IV)"
+    },
+    {
+      "rel": "child",
+      "href": "./plss/collection.json",
+      "type": "application/json",
+      "title": "PLSS Quarter/Section/Township Geometries (EPSG:5070)"
+    },
+    {
+      "rel": "child",
+      "href": "./landsat/collection.json",
+      "type": "application/json",
+      "title": "Landsat 5/7/8/9 Multi-Epoch Spring & Summer Quarter Features (1997-2022)"
+    },
+    {
+      "rel": "child",
+      "href": "./sentinel/collection.json",
+      "type": "application/json",
+      "title": "Sentinel-2 Multi-Epoch Spring & Summer Quarter Features (2017 & 2022)"
+    },
+    {
+      "rel": "child",
+      "href": "./terrain/collection.json",
+      "type": "application/json",
+      "title": "USGS 3DEP 10 m Terrain & Depression Metrics per PLSS Quarter"
+    }
+  ]
+}

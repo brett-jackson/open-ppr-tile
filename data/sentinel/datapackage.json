@@ -1,0 +1,133 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-sentinel",
+  "title": "Sentinel-2 Multi-Epoch Spring & Summer Quarter Features (2017 & 2022)",
+  "description": "10 m/20 m Sentinel-2 optical moisture (STR, NDMI, NDVI) and within-quarter low-minus-high topographic contrast features.",
+  "typical_use": {
+    "local_status": "active_local_and_backed_up",
+    "consumers": [
+      "src/model/dataset_builder.R",
+      "src/model/monotonic_hmm.R",
+      "src/model/train_predict_tile_model.R"
+    ],
+    "restore_cli": "python scripts/restore_from_datapackage.py data/sentinel/datapackage.json"
+  },
+  "resources": [
+    {
+      "name": "county_sentinel_epoch",
+      "path": "counties/<GEOID>_s2_<EPOCH>.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "unit_key",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "epoch",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "s2w_spr_s2_str",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_spr_s2_ndmi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_spr_s2_ndvi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_spr_s2_swir_ratio",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_spr_s2_lh_str",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_spr_s2_lh_ndmi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_spr_s2_lh_ndvi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_sum_s2_str",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_sum_s2_ndmi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_sum_s2_ndvi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_sum_s2_swir_ratio",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_sum_s2_lh_str",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_sum_s2_lh_ndmi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2w_sum_s2_lh_ndvi",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "has_s2",
+            "type": "boolean",
+            "arrow_type": "bool"
+          }
+        ]
+      }
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "drive_folder_url": "https://drive.google.com/drive/folders/1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+    "archives": [
+      {
+        "name": "open-ppr-tile_sentinel_2026-12-01.tar.zst",
+        "drive_id": "1bP8uNTmmk2F_44EU5QumbceQ0kFhi3ho",
+        "drive_url": "https://drive.google.com/file/d/1bP8uNTmmk2F_44EU5QumbceQ0kFhi3ho/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 141088188,
+        "modified_utc": "2026-12-01T13:11:34.223Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1bP8uNTmmk2F_44EU5QumbceQ0kFhi3ho --out /tmp/open-ppr-tile_sentinel_2026-12-01.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_sentinel_2026-12-01.tar.zst -C ."
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+[core]
+    remote = gdrive_open_ppr_tile
+    autostage = false
+['remote "gdrive_open_ppr_tile"']
+    url = gdrive://1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD
+['remote "gdrive_ppr_root"']
+    url = gdrive://1FqhAxFrmFMFCaf9-3TZ9mbbmgtTd5E-E

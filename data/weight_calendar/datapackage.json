@@ -1,0 +1,76 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-weight-calendar",
+  "title": "Multi-Horizon County Daily Tiled-vs-Undrained Hydrology Weight Calendars",
+  "description": "Daily paired surface saturation contrast and water-table separation (m) produced by the calibrated 6-horizon C11 hydrology engine (1995-2024).",
+  "typical_use": {
+    "local_status": "active_local_and_backed_up",
+    "consumers": [
+      "src/model/weight_calendar.R",
+      "src/model/dataset_builder.R",
+      "src/model/monotonic_hmm.R"
+    ],
+    "restore_cli": "python scripts/restore_from_datapackage.py data/weight_calendar/datapackage.json"
+  },
+  "resources": [
+    {
+      "name": "county_weight_calendar",
+      "path": "<GEOID>_weight_calendar.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "date",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "yday",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "surface_saturation_delta",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "water_table_depth_delta_meters",
+            "type": "number",
+            "arrow_type": "double"
+          }
+        ]
+      }
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "drive_folder_url": "https://drive.google.com/drive/folders/1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+    "archives": [
+      {
+        "name": "open-ppr-tile_model_wc_cal_2026-12-18.tar.zst",
+        "drive_id": "1ya47AqgNExapfLElPHV1BOkUn_VlQy3A",
+        "drive_url": "https://drive.google.com/file/d/1ya47AqgNExapfLElPHV1BOkUn_VlQy3A/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 8210232,
+        "uncompressed_bytes": 15913564,
+        "file_count": 15,
+        "sha256": "6425680ed4b19aa05bd4fbc407a3e6daa4dac9e5d3f941ace809799897789cec",
+        "modified_utc": "2026-12-18T22:03:30Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1ya47AqgNExapfLElPHV1BOkUn_VlQy3A --out /tmp/open-ppr-tile_model_wc_cal_2026-12-18.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_model_wc_cal_2026-12-18.tar.zst -C ."
+      }
+    ]
+  }
+}

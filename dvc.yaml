@@ -1,0 +1,92 @@
+# DVC Reproducible Pipeline Definition for open-ppr-tile
+# ------------------------------------------------------
+# Documents and orchestrates the full hydrology-to-HMM DAG:
+#   build_c_engine -> stage1_calibration -> stage2_calibration ->
+#   weight_calendars -> focus_dataset -> monotonic_hmm
+# Run `dvc dag` to visualize or `dvc repro` after installing DVC (`pip install dvc dvc-gdrive`).
+# Cold-archived raw datasets under `data/` are documented by Frictionless `datapackage.json`
+# and geospatial STAC `collection.json` stubs and restorable via `scripts/restore_from_datapackage.py`.
+
+stages:
+  build_c_engine:
+    cmd: make -C src/c/hydrology clean rlib
+    deps:
+      - src/c/hydrology/constants.h
+      - src/c/hydrology/crop_et.h
+      - src/c/hydrology/crop_et.c
+      - src/c/hydrology/water_balance.h
+      - src/c/hydrology/water_balance.c
+      - src/bindings/water_balance_r.c
+      - src/c/hydrology/Makefile
+    outs:
+      - src/bindings/water_balance_r.so:
+          cache: false
+
+  stage1_calibration:
+    cmd: Rscript src/calibration/hydrology_calibration.R --force
+    deps:
+      - src/bindings/water_balance_r.so
+      - src/bindings/water_balance.R
+      - src/calibration/hydrology_calibration.R
+      - config/calibration_holdout_split.json
+    outs:
+      - data/calibration/horizon_stage1_untiled_lbfgsb_result.json:
+          cache: false
+
+  stage2_calibration:
+    cmd: Rscript src/calibration/stage2_tiled_calibration.R --force
+    deps:
+      - src/bindings/water_balance_r.so
+      - src/calibration/stage2_tiled_calibration.R
+      - data/calibration/horizon_stage1_untiled_lbfgsb_result.json
+      - config/calibration_holdout_split.json
+    outs:
+      - data/calibration/horizon_stage2_tiled_lbfgsb_result.json:
+          cache: false
+
+  weight_calendars:
+    cmd: Rscript src/model/weight_calendar.R --force
+    deps:
+      - src/bindings/water_balance_r.so
+      - src/model/weight_calendar.R
+      - data/calibration/horizon_stage2_tiled_lbfgsb_result.json
+    outs:
+      - data/weight_calendar/46051_weight_calendar.parquet:
+          cache: false
+      - data/weight_calendar/27073_weight_calendar.parquet:
+          cache: false
+      - data/weight_calendar/27173_weight_calendar.parquet:
+          cache: false
+      - data/weight_calendar/27047_weight_calendar.parquet:
+          cache: false
+
+  focus_dataset:
+    cmd: Rscript -e 'source("src/model/dataset_builder.R"); build_or_load_focus_dataset(force_rebuild = TRUE)'
+    deps:
+      - src/model/dataset_builder.R
+      - data/weight_calendar/46051_weight_calendar.parquet
+      - data/weight_calendar/27073_weight_calendar.parquet
+      - data/weight_calendar/27173_weight_calendar.parquet
+      - data/weight_calendar/27047_weight_calendar.parquet
+    outs:
+      - data/model/focus_till_dataset.parquet:
+          cache: false
+
+  monotonic_hmm:
+    cmd: Rscript src/model/monotonic_hmm.R
+    deps:
+      - src/model/monotonic_hmm.R
+      - data/model/focus_till_dataset.parquet
+      - data/weight_calendar/46051_weight_calendar.parquet
+      - data/weight_calendar/27073_weight_calendar.parquet
+      - data/weight_calendar/27173_weight_calendar.parquet
+      - data/weight_calendar/27047_weight_calendar.parquet
+      - data/county_tile_2012_2017_2022.csv
+    outs:
+      - data/model/focus_till_hmm_1997_2022.parquet:
+          cache: false
+      - data/model/focus_till_hmm_1997_2022.gpkg:
+          cache: false
+    metrics:
+      - data/model/focus_till_hmm_summary.json:
+          cache: false

@@ -1,0 +1,68 @@
+{
+  "type": "Collection",
+  "stac_version": "1.0.0",
+  "id": "open-ppr-tile-landsat",
+  "title": "Landsat 5/7/8/9 Multi-Epoch Spring & Summer Quarter Features (1997-2022)",
+  "description": "5-year epoch Landsat thermal (LST), optical (NDVI, STR moisture), and local low-minus-high relief contrast features per PLSS quarter.",
+  "license": "proprietary",
+  "extent": {
+    "spatial": {
+      "bbox": [
+        [
+          -116.05,
+          40.0,
+          -89.49,
+          52.0
+        ]
+      ]
+    },
+    "temporal": {
+      "interval": [
+        [
+          "1993-01-01T00:00:00Z",
+          "2022-12-31T23:59:59Z"
+        ]
+      ]
+    }
+  },
+  "summaries": {
+    "proj:epsg": [
+      "EPSG:5070"
+    ]
+  },
+  "links": [
+    {
+      "rel": "self",
+      "href": "./collection.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "root",
+      "href": "../catalog.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "parent",
+      "href": "../catalog.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "describedby",
+      "href": "./datapackage.json",
+      "type": "application/json",
+      "title": "Frictionless Data Package & Archive Manifest"
+    }
+  ],
+  "assets": {
+    "open-ppr-tile_landsat_2026-12-01": {
+      "href": "https://drive.google.com/file/d/1u29pcBKhcpTkuRXW7MBBSCI2TuX7xABB/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_landsat_2026-12-01.tar.zst",
+      "file:size": 490910568,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    }
+  }
+}

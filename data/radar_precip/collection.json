@@ -1,0 +1,498 @@
+{
+  "type": "Collection",
+  "stac_version": "1.0.0",
+  "id": "open-ppr-tile-radar-precip",
+  "title": "PPR Radar Precipitation (MRMS 1-hr & Stage IV 24-hr)",
+  "description": "Hourly MRMS (2015-2026) and daily Stage IV (2002-2026) GRIB archives plus pre-interpolated PPR quarter-section binary timelines.",
+  "license": "proprietary",
+  "extent": {
+    "spatial": {
+      "bbox": [
+        [
+          -116.05,
+          40.0,
+          -89.49,
+          49.0
+        ]
+      ]
+    },
+    "temporal": {
+      "interval": [
+        [
+          "2002-04-01T00:00:00Z",
+          "2026-12-01T23:59:59Z"
+        ]
+      ]
+    }
+  },
+  "summaries": {
+    "proj:epsg": [
+      "EPSG:4326"
+    ]
+  },
+  "links": [
+    {
+      "rel": "self",
+      "href": "./collection.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "root",
+      "href": "../catalog.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "parent",
+      "href": "../catalog.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "describedby",
+      "href": "./datapackage.json",
+      "type": "application/json",
+      "title": "Frictionless Data Package & Archive Manifest"
+    }
+  ],
+  "assets": {
+    "open-ppr-tile_mrms_gaugecorr_01h_2015": {
+      "href": "https://drive.google.com/file/d/1zM0_Rf-qzfMhPVxjscLWf6W0H6q9PAdF/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_gaugecorr_01h_2015.tar.zst",
+      "file:size": 1182285461,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_gaugecorr_01h_2016": {
+      "href": "https://drive.google.com/file/d/13C4zaozlRbvN01Hhg4jT7ZbUPPCRuhMo/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_gaugecorr_01h_2016.tar.zst",
+      "file:size": 1538510774,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_gaugecorr_01h_2017": {
+      "href": "https://drive.google.com/file/d/1zlNlEpeZ-dOGOeF1quTrt5od3kybe8QX/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_gaugecorr_01h_2017.tar.zst",
+      "file:size": 1463978518,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_gaugecorr_01h_2018": {
+      "href": "https://drive.google.com/file/d/1LjvZcp8mS5ncR464Xvvhr8tF4W8HbuKE/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_gaugecorr_01h_2018.tar.zst",
+      "file:size": 1392139653,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_gaugecorr_01h_2019": {
+      "href": "https://drive.google.com/file/d/1MWv4A64aPegRBxThJ_glw9-QL0S6YZlz/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_gaugecorr_01h_2019.tar.zst",
+      "file:size": 1499501049,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_gaugecorr_01h_2020": {
+      "href": "https://drive.google.com/file/d/1wmhpgIFnuoPsy45U0GZLeoFmnUKT4Fmt/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_gaugecorr_01h_2020.tar.zst",
+      "file:size": 958504821,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_multisensor_01h_2020": {
+      "href": "https://drive.google.com/file/d/17-dHJbfN0y__HgtlcEl33V82R6U_nrlI/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_multisensor_01h_2020.tar.zst",
+      "file:size": 131626808,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_multisensor_01h_2021": {
+      "href": "https://drive.google.com/file/d/1ln091Oq--TXa5NIlQ-lcq8rcxAmld9eX/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_multisensor_01h_2021.tar.zst",
+      "file:size": 757664515,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_multisensor_01h_2022": {
+      "href": "https://drive.google.com/file/d/17xWYHvL_l3JeIV8Dr5XViMWZoBZUTYft/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_multisensor_01h_2022.tar.zst",
+      "file:size": 889108211,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_multisensor_01h_2023": {
+      "href": "https://drive.google.com/file/d/1bx-n9cqQ3qQcbwNizQLx2FvwGLSgDLUe/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_multisensor_01h_2023.tar.zst",
+      "file:size": 871616041,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_multisensor_01h_2024": {
+      "href": "https://drive.google.com/file/d/1ML_1mHLYDDB1Jq95PBj_68MzyqBPq9M6/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_multisensor_01h_2024.tar.zst",
+      "file:size": 975946644,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_multisensor_01h_2025": {
+      "href": "https://drive.google.com/file/d/191cq-LSlzrtEcLiAjhwVwTrj4DxZm4wM/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_multisensor_01h_2025.tar.zst",
+      "file:size": 971872392,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_mrms_multisensor_01h_2026": {
+      "href": "https://drive.google.com/file/d/15KP3hKzFylQExw0KLj9QomNeCuJaCcFh/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_mrms_multisensor_01h_2026.tar.zst",
+      "file:size": 942984762,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2002": {
+      "href": "https://drive.google.com/file/d/1UXcYmgUl7AKUlEczY2BCbUUXwCy_MiT7/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2002.tar.zst",
+      "file:size": 13887837,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2003": {
+      "href": "https://drive.google.com/file/d/1nUCct8Fb3TMJ0-s10NmkZeQ6GJWEak30/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2003.tar.zst",
+      "file:size": 22806014,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2004": {
+      "href": "https://drive.google.com/file/d/1SibbKHjAazz1AJubVU3v5FU25JC-CvXd/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2004.tar.zst",
+      "file:size": 26411071,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2005": {
+      "href": "https://drive.google.com/file/d/1_LIEHL3Fj_ApCE3jMpgQ5r1ia90H61N5/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2005.tar.zst",
+      "file:size": 25379674,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2006": {
+      "href": "https://drive.google.com/file/d/1Bou7Ycp1p_qf7ljbx6-F4Fpoi1bViE_5/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2006.tar.zst",
+      "file:size": 24964430,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2007": {
+      "href": "https://drive.google.com/file/d/1qDxWrGd3cUSOjY3ww1EQbeosTeSUBQ-d/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2007.tar.zst",
+      "file:size": 25206364,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2008": {
+      "href": "https://drive.google.com/file/d/1Notg6u5qq95lAExI3uRZubl2E4iFV9zG/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2008.tar.zst",
+      "file:size": 29082335,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2009": {
+      "href": "https://drive.google.com/file/d/19TJVS37NrRNa0pLtTznwcsmkhEJenU1D/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2009.tar.zst",
+      "file:size": 7703061,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2010": {
+      "href": "https://drive.google.com/file/d/1t_3z7ozXt7cLzxYpWoK2JIJrDfg_VQ6w/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2010.tar.zst",
+      "file:size": 30743601,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2011": {
+      "href": "https://drive.google.com/file/d/1XEzyjJsNMdJhJWPeqBbfmGtndNro1XGc/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2011.tar.zst",
+      "file:size": 30958744,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2012": {
+      "href": "https://drive.google.com/file/d/1MwBOS9pXKk51I8JcjBG1k-98Ed5GBQeO/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2012.tar.zst",
+      "file:size": 28294673,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2013": {
+      "href": "https://drive.google.com/file/d/1OdcC46QM2iPj1CM5xECX7NulXWzOUUsS/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2013.tar.zst",
+      "file:size": 32182447,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2014": {
+      "href": "https://drive.google.com/file/d/1NqMNE4U_SIj92cYTSviGOKtE1FW1di8O/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2014.tar.zst",
+      "file:size": 34702053,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2015": {
+      "href": "https://drive.google.com/file/d/1n0wdr6JZeehvgvcOWjrF66LBioulQTZ8/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2015.tar.zst",
+      "file:size": 33357973,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2016": {
+      "href": "https://drive.google.com/file/d/15oMi7LmBogTtugQgfObTVKBhbK-s6cAy/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2016.tar.zst",
+      "file:size": 29272140,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2017": {
+      "href": "https://drive.google.com/file/d/1LJbmYk2QRVWsFKrkIOnn-q2Zr8x2GW4Q/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2017.tar.zst",
+      "file:size": 34414104,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2018": {
+      "href": "https://drive.google.com/file/d/1Bx4fwHQjzm3ZWWd_NEXT5fGxciXlQn6K/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2018.tar.zst",
+      "file:size": 37504369,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2019": {
+      "href": "https://drive.google.com/file/d/1_rNq_qz-GYo99HL0taqnw7wWwda_r5wi/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2019.tar.zst",
+      "file:size": 40357898,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2020": {
+      "href": "https://drive.google.com/file/d/1L0IXdLLtJgoCssGjG5n-xmCwPAFhx7Sq/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2020.tar.zst",
+      "file:size": 35703734,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2021": {
+      "href": "https://drive.google.com/file/d/1mqB1PgS91SaR6B5PZroO-4XRHN1hvYEY/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2021.tar.zst",
+      "file:size": 38445460,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2022": {
+      "href": "https://drive.google.com/file/d/1HZqHaFA_K60dagDZ0SoKQS6sD8w-IS6s/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2022.tar.zst",
+      "file:size": 39409633,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2023": {
+      "href": "https://drive.google.com/file/d/1YRxkPClXYurNEOVElL2lBwOnYeW8PQaH/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2023.tar.zst",
+      "file:size": 42808203,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2024": {
+      "href": "https://drive.google.com/file/d/1UjIz6UHEV0C8vBfO-Jn15FlHKK2bL6CR/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2024.tar.zst",
+      "file:size": 42122856,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2025": {
+      "href": "https://drive.google.com/file/d/1mZOE0jrL42oqSO8gW9y7pnQTbC5qcC1f/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2025.tar.zst",
+      "file:size": 41455789,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_stage4_24h_2026": {
+      "href": "https://drive.google.com/file/d/1zvVGl9lFN1yI4R6672TIv1AodgHC7yH_/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_stage4_24h_2026.tar.zst",
+      "file:size": 36948452,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_radar_interp_mrms_2015_2020": {
+      "href": "https://drive.google.com/file/d/10jF7Qeqrdrhxe-eygDWPvW9umad4fVBq/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_radar_interp_mrms_2015_2020.tar.zst",
+      "file:size": 410402046,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_radar_interp_mrms_2021_2026": {
+      "href": "https://drive.google.com/file/d/1LLGXtdhBdQ4g73oIfCxcH5EuF0nzJCow/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_radar_interp_mrms_2021_2026.tar.zst",
+      "file:size": 327631077,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_radar_interp_stage4_2002_2009": {
+      "href": "https://drive.google.com/file/d/1JPcqQRlc8v5P14xYTHv3avww5vVuAXDF/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_radar_interp_stage4_2002_2009.tar.zst",
+      "file:size": 354168546,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_radar_interp_stage4_2010_2017": {
+      "href": "https://drive.google.com/file/d/1GzFCIZ-5zjT8vPVQFSsAlnSN1JbxpSuM/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_radar_interp_stage4_2010_2017.tar.zst",
+      "file:size": 451324276,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_radar_interp_stage4_2018_2026": {
+      "href": "https://drive.google.com/file/d/1ZtLVSRd94X5Fz2S4qab6oyBXpj4YANpM/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_radar_interp_stage4_2018_2026.tar.zst",
+      "file:size": 495588122,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    },
+    "open-ppr-tile_radar_interp_tables_and_manifests": {
+      "href": "https://drive.google.com/file/d/1qlFYvw7ORCNagkdoctB5_j0zCIKLpdpO/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_radar_interp_tables_and_manifests.tar.zst",
+      "file:size": 27449574,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    }
+  }
+}

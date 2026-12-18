@@ -1,0 +1,87 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-daymet",
+  "title": "ORNL DAAC Daymet v4 Daily County Weather (1995-2024)",
+  "description": "Daily precipitation (mm), Tmin, Tmax, solar radiation, vapor pressure, and SWE per county centroid.",
+  "typical_use": {
+    "local_status": "active_local_and_backed_up",
+    "consumers": [
+      "src/clients/daymet.R",
+      "src/model/weight_calendar.R"
+    ],
+    "restore_cli": "python scripts/restore_from_datapackage.py data/daymet/datapackage.json"
+  },
+  "resources": [
+    {
+      "name": "county_daymet",
+      "path": "counties/<GEOID>_1995_2024.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "date",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "yday",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "prcp",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "tmax",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "tmin",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lat",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lon",
+            "type": "number",
+            "arrow_type": "double"
+          }
+        ]
+      }
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "drive_folder_url": "https://drive.google.com/drive/folders/1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+    "archives": [
+      {
+        "name": "open-ppr-tile_daymet_2026-11-30.tar.zst",
+        "drive_id": "1MZoSk8VWTH39n7WJy3Mpe5CnL5Ia5h_3",
+        "drive_url": "https://drive.google.com/file/d/1MZoSk8VWTH39n7WJy3Mpe5CnL5Ia5h_3/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 27302170,
+        "modified_utc": "2026-12-01T02:31:19.914Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1MZoSk8VWTH39n7WJy3Mpe5CnL5Ia5h_3 --out /tmp/open-ppr-tile_daymet_2026-11-30.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_daymet_2026-11-30.tar.zst -C ."
+      }
+    ]
+  }
+}

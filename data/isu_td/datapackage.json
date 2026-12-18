@@ -1,0 +1,164 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-isu-td-raw",
+  "title": "ISU Transforming Drainage Raw CSVs & Site PDFs",
+  "description": "Raw source CSV exports and site documentation PDFs from the USDA-NIFA Transforming Drainage database (39 Midwest/Upper-Midwest drained & undrained research sites). Pruned locally because all 21 tables are parsed and cached locally in data/calibration/transforming_drainage/*.parquet.",
+  "typical_use": {
+    "local_status": "cold_archived",
+    "consumers": [
+      "src/clients/transforming_drainage.R",
+      "src/calibration/hydrology_calibration.R"
+    ],
+    "active_local_derivative": "data/calibration/transforming_drainage/*.parquet",
+    "when_needed": "Only needed if running client_fetch(..., force_refresh = TRUE) to re-parse raw CSVs from scratch.",
+    "restore_cli": "python scripts/restore_from_datapackage.py data/isu_td/datapackage.json"
+  },
+  "resources": [
+    {
+      "name": "drain_flow_and_N_loads_data_0",
+      "path": "drain_flow_and_N_loads_data_0.csv",
+      "format": "csv",
+      "schema": {
+        "fields": [
+          {
+            "name": "siteid",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "plotid",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "location",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "date",
+            "type": "date",
+            "arrow_type": "date32[day]"
+          },
+          {
+            "name": "drain_flow",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "discharge",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "nitrate_N_load",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "nitrate_N_removed",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "drain_flow_filled",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "nitrate_N_load_filled",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "comments",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "calendar_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "day_of_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "water_table_data",
+      "path": "water_table_data.csv",
+      "format": "csv",
+      "schema": {
+        "fields": [
+          {
+            "name": "siteid",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "plotid",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "location",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "reading_type",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "date",
+            "type": "date",
+            "arrow_type": "date32[day]"
+          },
+          {
+            "name": "water_table_depth",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "calendar_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "day_of_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "site_pdfs",
+      "path": "*_PDF.pdf",
+      "format": "pdf",
+      "description": "27 site-level layout & instrumentation PDFs"
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "upstream_doi": "https://doi.org/10.25380/iastate.c.4088660",
+    "archives": [
+      {
+        "name": "open-ppr-tile_isu_td_raw_2026-12-16.tar.zst",
+        "drive_id": "1P5XTMwcxT4AyQahW8IecgZEP2Atzo_H-",
+        "drive_url": "https://drive.google.com/file/d/1P5XTMwcxT4AyQahW8IecgZEP2Atzo_H-/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 5690435,
+        "modified_utc": "2026-12-17T04:31:17.540Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1P5XTMwcxT4AyQahW8IecgZEP2Atzo_H- --out /tmp/open-ppr-tile_isu_td_raw_2026-12-16.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_isu_td_raw_2026-12-16.tar.zst -C ."
+      }
+    ]
+  }
+}

@@ -1,0 +1,432 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-calibration",
+  "title": "Multi-Network Hydrology Calibration Observations & Locked L-BFGS-B Results",
+  "description": "Standardized Parquet caches across 9 North American soil-moisture, water-table, and tile-flow networks (Transforming Drainage, NutriNet, USGS EOF Tile, LTAR ECB-WQ, ISUSM, USCRN, NRCS SCAN, Montana Mesonet, AAFC RISMA) plus locked multi-horizon Stage 1/2 parameter JSONs.",
+  "typical_use": {
+    "local_status": "active_local_and_backed_up",
+    "consumers": [
+      "src/calibration/hydrology_calibration.R",
+      "src/calibration/stage2_tiled_calibration.R"
+    ],
+    "restore_cli": "python scripts/restore_from_datapackage.py data/calibration/datapackage.json"
+  },
+  "resources": [
+    {
+      "name": "td_drain_flow",
+      "path": "transforming_drainage/drain_flow.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "siteid",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "plotid",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "location",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "date",
+            "type": "date",
+            "arrow_type": "date32[day]"
+          },
+          {
+            "name": "drain_flow",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "discharge",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "nitrate_N_load",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "nitrate_N_removed",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "drain_flow_filled",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "nitrate_N_load_filled",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "comments",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "calendar_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "day_of_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "td_water_table",
+      "path": "transforming_drainage/water_table.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "siteid",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "plotid",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "location",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "reading_type",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "date",
+            "type": "date",
+            "arrow_type": "date32[day]"
+          },
+          {
+            "name": "water_table_depth",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "calendar_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "day_of_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "isusm_daily",
+      "path": "isusm/<STATION>.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "station_id",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "date",
+            "type": "date",
+            "arrow_type": "date32[day]"
+          },
+          {
+            "name": "calendar_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "day_of_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "air_temp_max_celsius",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "air_temp_min_celsius",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "soil_temp_10cm_celsius",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "soil_temp_30cm_celsius",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "soil_temp_61cm_celsius",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "soil_temp_127cm_celsius",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "relative_humidity_min_pct",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "relative_humidity_avg_pct",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "relative_humidity_max_pct",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "precipitation_mm",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "reference_et_mm",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "solar_radiation_mj_m2",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wind_speed_avg_m_s",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wind_gust_max_m_s",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "soil_moisture_30cm_m3_m3",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "soil_moisture_61cm_m3_m3",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "soil_moisture_127cm_m3_m3",
+            "type": "number",
+            "arrow_type": "double"
+          }
+        ]
+      }
+    },
+    {
+      "name": "nutrinet_daily_flow",
+      "path": "nutrinet/daily_flow.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "site_id",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "plot_id",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "calendar_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "experiment_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "date",
+            "type": "date",
+            "arrow_type": "date32[day]"
+          },
+          {
+            "name": "day_of_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "treatment_name",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "treatment_category",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "tillage_system",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "crop_rotation",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "cash_crop",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "cover_crop",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "drainage_type",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "daily_drainage_flow_mm",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "cumulative_drainage_mm",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "daily_surface_runoff_mm",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "cumulative_runoff_mm",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "sampling_soil_temp_celsius",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "sampling_soil_moisture",
+            "type": "number",
+            "arrow_type": "double"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ecb_wq_daily",
+      "path": "ecb_wq/daily_discharge.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "farm_id",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "outlet_id",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "date",
+            "type": "date",
+            "arrow_type": "date32[day]"
+          },
+          {
+            "name": "calendar_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "day_of_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "precipitation_mm",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "discharge_mm",
+            "type": "number",
+            "arrow_type": "double"
+          }
+        ]
+      }
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "drive_folder_url": "https://drive.google.com/drive/folders/1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+    "archives": [
+      {
+        "name": "open-ppr-tile_calibration_2026-12-16.tar.zst",
+        "drive_id": "1dmvQPRi1Grf8sdYOnWhpEuNSq7yCvFpJ",
+        "drive_url": "https://drive.google.com/file/d/1dmvQPRi1Grf8sdYOnWhpEuNSq7yCvFpJ/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 29563002,
+        "modified_utc": "2026-12-17T04:31:14.534Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1dmvQPRi1Grf8sdYOnWhpEuNSq7yCvFpJ --out /tmp/open-ppr-tile_calibration_2026-12-16.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_calibration_2026-12-16.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_model_wc_cal_2026-12-18.tar.zst",
+        "drive_id": "1ya47AqgNExapfLElPHV1BOkUn_VlQy3A",
+        "drive_url": "https://drive.google.com/file/d/1ya47AqgNExapfLElPHV1BOkUn_VlQy3A/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 8210232,
+        "uncompressed_bytes": 15913564,
+        "file_count": 15,
+        "sha256": "6425680ed4b19aa05bd4fbc407a3e6daa4dac9e5d3f941ace809799897789cec",
+        "modified_utc": "2026-12-18T22:03:30Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1ya47AqgNExapfLElPHV1BOkUn_VlQy3A --out /tmp/open-ppr-tile_model_wc_cal_2026-12-18.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_model_wc_cal_2026-12-18.tar.zst -C ."
+      }
+    ]
+  }
+}

@@ -6,16 +6,30 @@
 .Rproj.user/
 .vscode/
 !.vscode/extensions.json
-data/plss/
-data/cdl
-data/soils
-data/daymet
-data/terrain
-data/sentinel
-data/landsat
-data/isu_td
-data/calibration
-data/radar_precip
+
+# Large local data caches (git-ignored) while keeping Frictionless datapackage.json,
+# STAC catalog/collection JSONs, and DVC pointers tracked in Git.
+data/plss/*
+data/cdl/*
+data/soils/*
+data/daymet/*
+data/terrain/*
+data/sentinel/*
+data/landsat/*
+data/isu_td/*
+data/calibration/*
+data/model/*
+data/weight_calendar/*
+data/radar_precip/*
+!data/**/datapackage.json
+!data/**/collection.json
+!data/**/catalog.json
+!data/**/*.dvc
+
+# DVC local cache/tmp
+.dvc/cache
+.dvc/tmp
+
 renv/library/
 renv/local/
 renv/cellar/

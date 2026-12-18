@@ -1,0 +1,55 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-plss",
+  "title": "PLSS Quarter/Section/Township Geometries (EPSG:5070)",
+  "description": "BLM/State PLSS quarter-section polygons for the 5-state PPR modeling domain (EPSG:5070 CONUS Albers).",
+  "typical_use": {
+    "local_status": "active_local_and_backed_up",
+    "consumers": [
+      "src/spatial_processing.R",
+      "src/model/dataset_builder.R",
+      "src/model/monotonic_hmm.R"
+    ],
+    "restore_cli": "python scripts/restore_from_datapackage.py data/plss/datapackage.json"
+  },
+  "resources": [
+    {
+      "name": "plss_quarters_5070",
+      "path": "plss_quarters_5070.gpkg",
+      "format": "gpkg",
+      "description": "Merged quarter-section polygons (625 MB) with GEOID, PLSSID, FRSTDIVID, quarter_code"
+    },
+    {
+      "name": "plss_sections_5070",
+      "path": "plss_sections_5070.gpkg",
+      "format": "gpkg"
+    },
+    {
+      "name": "plss_townships_5070",
+      "path": "plss_townships_5070.gpkg",
+      "format": "gpkg"
+    },
+    {
+      "name": "county_gpkgs",
+      "path": "counties/<GEOID>.gpkg",
+      "format": "gpkg"
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "drive_folder_url": "https://drive.google.com/drive/folders/1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+    "archives": [
+      {
+        "name": "open-ppr-tile_plss_2026-11-30.tar.zst",
+        "drive_id": "1PLwQrrwm5-LHClYbCfiGnApqyevJ--bb",
+        "drive_url": "https://drive.google.com/file/d/1PLwQrrwm5-LHClYbCfiGnApqyevJ--bb/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 507814199,
+        "modified_utc": "2026-12-01T01:50:54.731Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1PLwQrrwm5-LHClYbCfiGnApqyevJ--bb --out /tmp/open-ppr-tile_plss_2026-11-30.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_plss_2026-11-30.tar.zst -C ."
+      }
+    ]
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-terrain",
+  "title": "USGS 3DEP 10 m Terrain & Depression Metrics per PLSS Quarter",
+  "description": "Relative elevation (400 m), slope, Topographic Wetness Index (TWI), depression depth, and local relief per PLSS quarter.",
+  "typical_use": {
+    "local_status": "active_local_and_backed_up",
+    "consumers": [
+      "src/model/dataset_builder.R",
+      "src/model/monotonic_hmm.R",
+      "src/model/train_predict_tile_model.R"
+    ],
+    "restore_cli": "python scripts/restore_from_datapackage.py data/terrain/datapackage.json"
+  },
+  "resources": [
+    {
+      "name": "county_terrain_quarters",
+      "path": "counties/<GEOID>_terrain_quarters.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "unit_key",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "rel_elev_400m",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "rel_elev_p10",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "slope_deg_mean",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "slope_deg_p90",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "twi_mean",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "twi_p90",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dep_depth_mean",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "local_relief_std",
+            "type": "number",
+            "arrow_type": "double"
+          }
+        ]
+      }
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "drive_folder_url": "https://drive.google.com/drive/folders/1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+    "archives": [
+      {
+        "name": "open-ppr-tile_terrain_3dep_2026-11-30.tar.zst",
+        "drive_id": "1csZOM0aslxpigqTmWHgbhg0AQZAzBeOJ",
+        "drive_url": "https://drive.google.com/file/d/1csZOM0aslxpigqTmWHgbhg0AQZAzBeOJ/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 112483212,
+        "modified_utc": "2026-12-01T03:20:51.541Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1csZOM0aslxpigqTmWHgbhg0AQZAzBeOJ --out /tmp/open-ppr-tile_terrain_3dep_2026-11-30.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_terrain_3dep_2026-11-30.tar.zst -C ."
+      }
+    ]
+  }
+}

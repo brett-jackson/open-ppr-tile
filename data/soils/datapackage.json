@@ -1,0 +1,870 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-soils",
+  "title": "gNATSGO & NRCS SDA Multi-Horizon Soil Tables",
+  "description": "County quarter/point mukey samples plus full raw NRCS SDA tables (muaggatt, component, chorizon, corestrictions) powering 6-horizon county weight calendars and site-level calibration.",
+  "typical_use": {
+    "local_status": "active_local_and_backed_up",
+    "consumers": [
+      "src/clients/gnatsgo_nrcs.R",
+      "src/model/weight_calendar.R",
+      "src/model/dataset_builder.R"
+    ],
+    "restore_cli": "python scripts/restore_from_datapackage.py data/soils/datapackage.json"
+  },
+  "resources": [
+    {
+      "name": "county_soils_quarters",
+      "path": "counties/<GEOID>_soils_quarters.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "unit_key",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "poorly_drained_share",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hydric_share",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "slope_mu",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "clay_pct",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "sand_pct",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ksat_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "landform",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "n_soil_pts",
+            "type": "integer",
+            "arrow_type": "int32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "county_soils_points",
+      "path": "counties/<GEOID>_soils_points.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "qtr_idx",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "pt_idx",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "x",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "y",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "mukey",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "poorly_drained",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hydric_pct",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "slope_mu",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "clay_pct",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "sand_pct",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ksat_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "landform",
+            "type": "string",
+            "arrow_type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "raw_sda_chorizon",
+      "path": "raw_sda/chorizon.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "cokey",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "chkey",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "hzname",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "desgnmaster",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "desgnmasterprime",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "horztype",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "hzdept_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hzdept_r",
+            "type": "integer",
+            "arrow_type": "int64"
+          },
+          {
+            "name": "hzdept_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hzdepb_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hzdepb_r",
+            "type": "integer",
+            "arrow_type": "int64"
+          },
+          {
+            "name": "hzdepb_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hzthk_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "fragvoltot_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "fraggt10_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "frag3to10_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "sandtotal_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "sandtotal_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "sandtotal_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "silttotal_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "silttotal_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "silttotal_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "claytotal_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "claytotal_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "claytotal_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "om_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "om_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "om_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dbtenthbar_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dbthirdbar_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dbthirdbar_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dbthirdbar_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dbfifteenbar_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "bdsatiated_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dbovendry_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "partdensity",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ksat_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ksat_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ksat_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "awc_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "awc_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "awc_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wtenthbar_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wthirdbar_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wthirdbar_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wthirdbar_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wfifteenbar_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wfifteenbar_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wfifteenbar_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wsatiated_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wsatiated_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wsatiated_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "lep_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "kwfact",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "kffact",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "caco3_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "gypsum_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "sar_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ec_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "cec7_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ecec_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ph1to1h2o_r",
+            "type": "number",
+            "arrow_type": "double"
+          }
+        ]
+      }
+    },
+    {
+      "name": "raw_sda_component",
+      "path": "raw_sda/component.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "mukey",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "cokey",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "comppct_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "comppct_r",
+            "type": "integer",
+            "arrow_type": "int64"
+          },
+          {
+            "name": "comppct_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "compname",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "compkind",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "majcompflag",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "otherph",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "localphase",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "slope_l",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "slope_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "slope_h",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "slopelenusle_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "runoff",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "tfact",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hydricon",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "hydricrating",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "drainagecl",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "hydrologystatus",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "elev_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "aspectrep",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "geomdesc",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "albedodry_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "airtempa_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "map_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "reannualprecip_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ffd_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "soiltempa_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "nirrcapcl",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "nirrcapscl",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "irrcapcl",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "irrcapscl",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "cropprodindex",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "frostact",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "initsub_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "totalsub_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hydgrp",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "taxclname",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "taxorder",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "taxsuborder",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "taxgrtgroup",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "taxsubgrp",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "taxpartsize",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "taxmoistscl",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "taxtempregime",
+            "type": "string",
+            "arrow_type": "large_string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "raw_sda_muaggatt",
+      "path": "raw_sda/muaggatt.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "mukey",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "musym",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "muname",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "mustatus",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "slopegraddcp",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "slopegradwta",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "brockdepmin",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wtdepannmin",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "wtdepaprjunmin",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "flodfreqdcd",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "flodfreqmax",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "pondfreqprs",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "aws025wta",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "aws050wta",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "aws0100wta",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "aws0150wta",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "drclassdcd",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "drclasswettest",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "hydgrpdcd",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "iccdcd",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "iccdcdpct",
+            "type": "integer",
+            "arrow_type": "int64"
+          },
+          {
+            "name": "niccdcd",
+            "type": "string",
+            "arrow_type": "large_string"
+          },
+          {
+            "name": "niccdcdpct",
+            "type": "integer",
+            "arrow_type": "int64"
+          },
+          {
+            "name": "hydclprs",
+            "type": "integer",
+            "arrow_type": "int64"
+          },
+          {
+            "name": "awmmfpwwta",
+            "type": "number",
+            "arrow_type": "double"
+          }
+        ]
+      }
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "drive_folder_url": "https://drive.google.com/drive/folders/1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+    "archives": [
+      {
+        "name": "open-ppr-tile_soils_2026-11-30.tar.zst",
+        "drive_id": "1tDh4MT9p7AEfO83r7t7Y9hTW0n6PipbL",
+        "drive_url": "https://drive.google.com/file/d/1tDh4MT9p7AEfO83r7t7Y9hTW0n6PipbL/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 67427259,
+        "modified_utc": "2026-12-01T02:17:48.888Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1tDh4MT9p7AEfO83r7t7Y9hTW0n6PipbL --out /tmp/open-ppr-tile_soils_2026-11-30.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_soils_2026-11-30.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_soils_raw_sda.tar.zst",
+        "drive_id": "1rhVCKQnr8N1Df_meTqR5rXTUk2XiELVG",
+        "drive_url": "https://drive.google.com/file/d/1rhVCKQnr8N1Df_meTqR5rXTUk2XiELVG/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 25813000,
+        "modified_utc": "2026-12-06T18:28:07.143Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1rhVCKQnr8N1Df_meTqR5rXTUk2XiELVG --out /tmp/open-ppr-tile_soils_raw_sda.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_soils_raw_sda.tar.zst -C ."
+      }
+    ]
+  }
+}

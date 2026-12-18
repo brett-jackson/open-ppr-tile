@@ -1,0 +1,68 @@
+{
+  "type": "Collection",
+  "stac_version": "1.0.0",
+  "id": "open-ppr-tile-sentinel",
+  "title": "Sentinel-2 Multi-Epoch Spring & Summer Quarter Features (2017 & 2022)",
+  "description": "10 m/20 m Sentinel-2 optical moisture (STR, NDMI, NDVI) and within-quarter low-minus-high topographic contrast features.",
+  "license": "proprietary",
+  "extent": {
+    "spatial": {
+      "bbox": [
+        [
+          -116.05,
+          40.0,
+          -89.49,
+          52.0
+        ]
+      ]
+    },
+    "temporal": {
+      "interval": [
+        [
+          "2015-06-01T00:00:00Z",
+          "2022-12-31T23:59:59Z"
+        ]
+      ]
+    }
+  },
+  "summaries": {
+    "proj:epsg": [
+      "EPSG:5070"
+    ]
+  },
+  "links": [
+    {
+      "rel": "self",
+      "href": "./collection.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "root",
+      "href": "../catalog.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "parent",
+      "href": "../catalog.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "describedby",
+      "href": "./datapackage.json",
+      "type": "application/json",
+      "title": "Frictionless Data Package & Archive Manifest"
+    }
+  ],
+  "assets": {
+    "open-ppr-tile_sentinel_2026-12-01": {
+      "href": "https://drive.google.com/file/d/1bP8uNTmmk2F_44EU5QumbceQ0kFhi3ho/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_sentinel_2026-12-01.tar.zst",
+      "file:size": 141088188,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    }
+  }
+}

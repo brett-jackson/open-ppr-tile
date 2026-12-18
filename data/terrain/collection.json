@@ -1,0 +1,68 @@
+{
+  "type": "Collection",
+  "stac_version": "1.0.0",
+  "id": "open-ppr-tile-terrain",
+  "title": "USGS 3DEP 10 m Terrain & Depression Metrics per PLSS Quarter",
+  "description": "Relative elevation (400 m), slope, Topographic Wetness Index (TWI), depression depth, and local relief per PLSS quarter.",
+  "license": "proprietary",
+  "extent": {
+    "spatial": {
+      "bbox": [
+        [
+          -116.05,
+          40.0,
+          -89.49,
+          52.0
+        ]
+      ]
+    },
+    "temporal": {
+      "interval": [
+        [
+          "2015-01-01T00:00:00Z",
+          "2024-12-31T23:59:59Z"
+        ]
+      ]
+    }
+  },
+  "summaries": {
+    "proj:epsg": [
+      "EPSG:5070"
+    ]
+  },
+  "links": [
+    {
+      "rel": "self",
+      "href": "./collection.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "root",
+      "href": "../catalog.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "parent",
+      "href": "../catalog.json",
+      "type": "application/json"
+    },
+    {
+      "rel": "describedby",
+      "href": "./datapackage.json",
+      "type": "application/json",
+      "title": "Frictionless Data Package & Archive Manifest"
+    }
+  ],
+  "assets": {
+    "open-ppr-tile_terrain_3dep_2026-11-30": {
+      "href": "https://drive.google.com/file/d/1csZOM0aslxpigqTmWHgbhg0AQZAzBeOJ/view",
+      "type": "application/zstd",
+      "title": "open-ppr-tile_terrain_3dep_2026-11-30.tar.zst",
+      "file:size": 112483212,
+      "roles": [
+        "data",
+        "archive"
+      ]
+    }
+  }
+}

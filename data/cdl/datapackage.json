@@ -1,0 +1,243 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-cdl",
+  "title": "USDA Cropland Data Layer (CDL) Quarter Cropland & Annual Crop History (2008-2025)",
+  "description": "Quarter-section cropland filter tables and annual modal crop codes used for crop Kc/Zr phenology and cultivation intensity.",
+  "typical_use": {
+    "local_status": "active_local_and_backed_up",
+    "consumers": [
+      "src/clients/cdl_crop_history.R",
+      "src/model/weight_calendar.R",
+      "src/model/dataset_builder.R"
+    ],
+    "restore_cli": "python scripts/restore_from_datapackage.py data/cdl/datapackage.json"
+  },
+  "resources": [
+    {
+      "name": "county_quarters",
+      "path": "counties/<GEOID>_quarters.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "state",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "PLSSID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "FRSTDIVID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "quarter_code",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "n_parts",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "has_govt_lot",
+            "type": "boolean",
+            "arrow_type": "bool"
+          },
+          {
+            "name": "area_ha",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "unit_key",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "cx",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "cy",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "stable_share",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "cdl_latest",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "crop_2024",
+            "type": "string",
+            "arrow_type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "county_crop_history",
+      "path": "crop_history/<GEOID>_crop_history.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "unit_key",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "cdl_2008",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2009",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2010",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2011",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2012",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2013",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2014",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2015",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2016",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2017",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2018",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2019",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2020",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2021",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2022",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2023",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2024",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_2025",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "cdl_modal",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "n_cult_yrs_08_25",
+            "type": "integer",
+            "arrow_type": "int32"
+          }
+        ]
+      }
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "drive_folder_url": "https://drive.google.com/drive/folders/1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+    "archives": [
+      {
+        "name": "open-ppr-tile_cdl_counties_2026-11-30.tar.zst",
+        "drive_id": "1oEbxZu_tMbUMjpH0nuw4DSPUYBeHaQXL",
+        "drive_url": "https://drive.google.com/file/d/1oEbxZu_tMbUMjpH0nuw4DSPUYBeHaQXL/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 53373794,
+        "modified_utc": "2026-12-01T01:50:29.178Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1oEbxZu_tMbUMjpH0nuw4DSPUYBeHaQXL --out /tmp/open-ppr-tile_cdl_counties_2026-11-30.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_cdl_counties_2026-11-30.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_cdl_crop_history.tar.zst",
+        "drive_id": "1ztCDDZI1dSUvQTi7XOZBSepcEyeyHUXI",
+        "drive_url": "https://drive.google.com/file/d/1ztCDDZI1dSUvQTi7XOZBSepcEyeyHUXI/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 6065020,
+        "modified_utc": "2026-12-08T12:36:13.101Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1ztCDDZI1dSUvQTi7XOZBSepcEyeyHUXI --out /tmp/open-ppr-tile_cdl_crop_history.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_cdl_crop_history.tar.zst -C ."
+      }
+    ]
+  }
+}

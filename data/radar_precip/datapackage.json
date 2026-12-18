@@ -1,0 +1,563 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-radar-precip",
+  "title": "MRMS 1-hr & NCEP Stage IV 24-hr Radar Precipitation + Quarter Interpolated Binaries",
+  "description": "32 GB archive of CONUS/PPR radar precipitation: (1) raw hourly MRMS GaugeCorr (2015-2020) and MultiSensor QPE (2020-2026) GRIB2s, (2) NCEP Stage IV 24-hr GRIB1/GRIB2s (2002-2026), (3) bilinear interpolation lookup tables (*.bin), and (4) pre-extracted daily quarter-section precipitation binaries (interp_binaries/{mrms,stage4}/YYYYMMDD.bin). Pruned locally to reclaim 32 GB; fully restorable selectively by year/product.",
+  "typical_use": {
+    "local_status": "cold_archived",
+    "consumers": [
+      "src/c/hydrology/grib_extract.c",
+      "src/c/hydrology/grib_extract.h"
+    ],
+    "when_needed": "Needed when driving C hydrology with hourly/daily radar precipitation instead of Daymet v4.",
+    "restore_cli": "python scripts/restore_from_datapackage.py data/radar_precip/datapackage.json --match interp_mrms"
+  },
+  "resources": [
+    {
+      "name": "interp_lookup_tables",
+      "path": "{mrms,stage4_grib1,stage4_grib1a,stage4_grib1b,stage4_grib2}_interp.bin",
+      "format": "binary",
+      "description": "Packed C binary lookup tables defined in src/c/hydrology/grib_extract.h: header INTERP_TBL_HDR (uint32 point_count, uint32 grib_dim_x, uint32 grib_dim_y) followed by point_count INTERP_POINT records (uint32 point_flat_idx, float32 x_frac, float32 y_frac)."
+    },
+    {
+      "name": "interp_binaries_mrms",
+      "path": "interp_binaries/mrms/YYYYMMDD.bin",
+      "format": "binary",
+      "description": "4,130 daily bilinear-interpolated MRMS precipitation float32 arrays (2015-05-08 to 2026-12-01, mm/day) aligned to PPR quarter grid points."
+    },
+    {
+      "name": "interp_binaries_stage4",
+      "path": "interp_binaries/stage4/YYYYMMDD.bin",
+      "format": "binary",
+      "description": "8,719 daily bilinear-interpolated NCEP Stage IV precipitation float32 arrays (2002-04-01 to 2026-12-01, mm/day)."
+    },
+    {
+      "name": "raw_mrms_gaugecorr_01h",
+      "path": "mrms_gaugecorr_01h/<YYYY>/*.grib2.gz",
+      "format": "grib2",
+      "description": "Hourly MRMS GaugeCorr QPE 01H (2015-2020, 1 km CONUS grid)."
+    },
+    {
+      "name": "raw_mrms_multisensor_01h",
+      "path": "mrms_multisensor_01h/<YYYY>/*.grib2.gz",
+      "format": "grib2",
+      "description": "Hourly MRMS MultiSensor QPE 01H Pass2 (2020-2026, 1 km CONUS grid)."
+    },
+    {
+      "name": "raw_stage4_24h",
+      "path": "stage4_24h/<YYYY>/*",
+      "format": "grib",
+      "description": "Daily NCEP Stage IV 24-hr QPE (2002-2026, ~4 km HRAP grid)."
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "drive_folder_url": "https://drive.google.com/drive/folders/1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+    "archive_count": 44,
+    "total_compressed_bytes": 16426426205,
+    "archives": [
+      {
+        "name": "open-ppr-tile_mrms_gaugecorr_01h_2015.tar.zst",
+        "drive_id": "1zM0_Rf-qzfMhPVxjscLWf6W0H6q9PAdF",
+        "drive_url": "https://drive.google.com/file/d/1zM0_Rf-qzfMhPVxjscLWf6W0H6q9PAdF/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 1182285461,
+        "modified_utc": "2026-12-03T03:51:13.126Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1zM0_Rf-qzfMhPVxjscLWf6W0H6q9PAdF --out /tmp/open-ppr-tile_mrms_gaugecorr_01h_2015.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_gaugecorr_01h_2015.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_gaugecorr_01h_2016.tar.zst",
+        "drive_id": "13C4zaozlRbvN01Hhg4jT7ZbUPPCRuhMo",
+        "drive_url": "https://drive.google.com/file/d/13C4zaozlRbvN01Hhg4jT7ZbUPPCRuhMo/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 1538510774,
+        "modified_utc": "2026-12-03T13:43:58.192Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 13C4zaozlRbvN01Hhg4jT7ZbUPPCRuhMo --out /tmp/open-ppr-tile_mrms_gaugecorr_01h_2016.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_gaugecorr_01h_2016.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_gaugecorr_01h_2017.tar.zst",
+        "drive_id": "1zlNlEpeZ-dOGOeF1quTrt5od3kybe8QX",
+        "drive_url": "https://drive.google.com/file/d/1zlNlEpeZ-dOGOeF1quTrt5od3kybe8QX/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 1463978518,
+        "modified_utc": "2026-12-03T13:45:17.934Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1zlNlEpeZ-dOGOeF1quTrt5od3kybe8QX --out /tmp/open-ppr-tile_mrms_gaugecorr_01h_2017.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_gaugecorr_01h_2017.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_gaugecorr_01h_2018.tar.zst",
+        "drive_id": "1LjvZcp8mS5ncR464Xvvhr8tF4W8HbuKE",
+        "drive_url": "https://drive.google.com/file/d/1LjvZcp8mS5ncR464Xvvhr8tF4W8HbuKE/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 1392139653,
+        "modified_utc": "2026-12-03T13:46:40.545Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1LjvZcp8mS5ncR464Xvvhr8tF4W8HbuKE --out /tmp/open-ppr-tile_mrms_gaugecorr_01h_2018.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_gaugecorr_01h_2018.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_gaugecorr_01h_2019.tar.zst",
+        "drive_id": "1MWv4A64aPegRBxThJ_glw9-QL0S6YZlz",
+        "drive_url": "https://drive.google.com/file/d/1MWv4A64aPegRBxThJ_glw9-QL0S6YZlz/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 1499501049,
+        "modified_utc": "2026-12-03T13:48:07.663Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1MWv4A64aPegRBxThJ_glw9-QL0S6YZlz --out /tmp/open-ppr-tile_mrms_gaugecorr_01h_2019.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_gaugecorr_01h_2019.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_gaugecorr_01h_2020.tar.zst",
+        "drive_id": "1wmhpgIFnuoPsy45U0GZLeoFmnUKT4Fmt",
+        "drive_url": "https://drive.google.com/file/d/1wmhpgIFnuoPsy45U0GZLeoFmnUKT4Fmt/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 958504821,
+        "modified_utc": "2026-12-03T13:49:09.986Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1wmhpgIFnuoPsy45U0GZLeoFmnUKT4Fmt --out /tmp/open-ppr-tile_mrms_gaugecorr_01h_2020.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_gaugecorr_01h_2020.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_multisensor_01h_2020.tar.zst",
+        "drive_id": "17-dHJbfN0y__HgtlcEl33V82R6U_nrlI",
+        "drive_url": "https://drive.google.com/file/d/17-dHJbfN0y__HgtlcEl33V82R6U_nrlI/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 131626808,
+        "modified_utc": "2026-12-06T07:01:25.526Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 17-dHJbfN0y__HgtlcEl33V82R6U_nrlI --out /tmp/open-ppr-tile_mrms_multisensor_01h_2020.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_multisensor_01h_2020.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_multisensor_01h_2021.tar.zst",
+        "drive_id": "1ln091Oq--TXa5NIlQ-lcq8rcxAmld9eX",
+        "drive_url": "https://drive.google.com/file/d/1ln091Oq--TXa5NIlQ-lcq8rcxAmld9eX/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 757664515,
+        "modified_utc": "2026-12-06T07:02:13.433Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1ln091Oq--TXa5NIlQ-lcq8rcxAmld9eX --out /tmp/open-ppr-tile_mrms_multisensor_01h_2021.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_multisensor_01h_2021.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_multisensor_01h_2022.tar.zst",
+        "drive_id": "17xWYHvL_l3JeIV8Dr5XViMWZoBZUTYft",
+        "drive_url": "https://drive.google.com/file/d/17xWYHvL_l3JeIV8Dr5XViMWZoBZUTYft/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 889108211,
+        "modified_utc": "2026-12-06T07:03:10.909Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 17xWYHvL_l3JeIV8Dr5XViMWZoBZUTYft --out /tmp/open-ppr-tile_mrms_multisensor_01h_2022.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_multisensor_01h_2022.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_multisensor_01h_2023.tar.zst",
+        "drive_id": "1bx-n9cqQ3qQcbwNizQLx2FvwGLSgDLUe",
+        "drive_url": "https://drive.google.com/file/d/1bx-n9cqQ3qQcbwNizQLx2FvwGLSgDLUe/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 871616041,
+        "modified_utc": "2026-12-06T07:04:00.542Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1bx-n9cqQ3qQcbwNizQLx2FvwGLSgDLUe --out /tmp/open-ppr-tile_mrms_multisensor_01h_2023.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_multisensor_01h_2023.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_multisensor_01h_2024.tar.zst",
+        "drive_id": "1ML_1mHLYDDB1Jq95PBj_68MzyqBPq9M6",
+        "drive_url": "https://drive.google.com/file/d/1ML_1mHLYDDB1Jq95PBj_68MzyqBPq9M6/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 975946644,
+        "modified_utc": "2026-12-03T02:01:33.223Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1ML_1mHLYDDB1Jq95PBj_68MzyqBPq9M6 --out /tmp/open-ppr-tile_mrms_multisensor_01h_2024.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_multisensor_01h_2024.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_multisensor_01h_2025.tar.zst",
+        "drive_id": "191cq-LSlzrtEcLiAjhwVwTrj4DxZm4wM",
+        "drive_url": "https://drive.google.com/file/d/191cq-LSlzrtEcLiAjhwVwTrj4DxZm4wM/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 971872392,
+        "modified_utc": "2026-12-03T02:02:27.203Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 191cq-LSlzrtEcLiAjhwVwTrj4DxZm4wM --out /tmp/open-ppr-tile_mrms_multisensor_01h_2025.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_multisensor_01h_2025.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_mrms_multisensor_01h_2026.tar.zst",
+        "drive_id": "15KP3hKzFylQExw0KLj9QomNeCuJaCcFh",
+        "drive_url": "https://drive.google.com/file/d/15KP3hKzFylQExw0KLj9QomNeCuJaCcFh/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 942984762,
+        "modified_utc": "2026-12-03T01:58:36.988Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 15KP3hKzFylQExw0KLj9QomNeCuJaCcFh --out /tmp/open-ppr-tile_mrms_multisensor_01h_2026.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_mrms_multisensor_01h_2026.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2002.tar.zst",
+        "drive_id": "1UXcYmgUl7AKUlEczY2BCbUUXwCy_MiT7",
+        "drive_url": "https://drive.google.com/file/d/1UXcYmgUl7AKUlEczY2BCbUUXwCy_MiT7/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 13887837,
+        "modified_utc": "2026-12-03T01:01:50.075Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1UXcYmgUl7AKUlEczY2BCbUUXwCy_MiT7 --out /tmp/open-ppr-tile_stage4_24h_2002.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2002.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2003.tar.zst",
+        "drive_id": "1nUCct8Fb3TMJ0-s10NmkZeQ6GJWEak30",
+        "drive_url": "https://drive.google.com/file/d/1nUCct8Fb3TMJ0-s10NmkZeQ6GJWEak30/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 22806014,
+        "modified_utc": "2026-12-03T01:04:25.750Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1nUCct8Fb3TMJ0-s10NmkZeQ6GJWEak30 --out /tmp/open-ppr-tile_stage4_24h_2003.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2003.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2004.tar.zst",
+        "drive_id": "1SibbKHjAazz1AJubVU3v5FU25JC-CvXd",
+        "drive_url": "https://drive.google.com/file/d/1SibbKHjAazz1AJubVU3v5FU25JC-CvXd/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 26411071,
+        "modified_utc": "2026-12-03T01:07:00.926Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1SibbKHjAazz1AJubVU3v5FU25JC-CvXd --out /tmp/open-ppr-tile_stage4_24h_2004.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2004.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2005.tar.zst",
+        "drive_id": "1_LIEHL3Fj_ApCE3jMpgQ5r1ia90H61N5",
+        "drive_url": "https://drive.google.com/file/d/1_LIEHL3Fj_ApCE3jMpgQ5r1ia90H61N5/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 25379674,
+        "modified_utc": "2026-12-03T01:09:34.354Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1_LIEHL3Fj_ApCE3jMpgQ5r1ia90H61N5 --out /tmp/open-ppr-tile_stage4_24h_2005.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2005.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2006.tar.zst",
+        "drive_id": "1Bou7Ycp1p_qf7ljbx6-F4Fpoi1bViE_5",
+        "drive_url": "https://drive.google.com/file/d/1Bou7Ycp1p_qf7ljbx6-F4Fpoi1bViE_5/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 24964430,
+        "modified_utc": "2026-12-03T01:12:10.788Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1Bou7Ycp1p_qf7ljbx6-F4Fpoi1bViE_5 --out /tmp/open-ppr-tile_stage4_24h_2006.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2006.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2007.tar.zst",
+        "drive_id": "1qDxWrGd3cUSOjY3ww1EQbeosTeSUBQ-d",
+        "drive_url": "https://drive.google.com/file/d/1qDxWrGd3cUSOjY3ww1EQbeosTeSUBQ-d/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 25206364,
+        "modified_utc": "2026-12-03T01:14:45.149Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1qDxWrGd3cUSOjY3ww1EQbeosTeSUBQ-d --out /tmp/open-ppr-tile_stage4_24h_2007.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2007.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2008.tar.zst",
+        "drive_id": "1Notg6u5qq95lAExI3uRZubl2E4iFV9zG",
+        "drive_url": "https://drive.google.com/file/d/1Notg6u5qq95lAExI3uRZubl2E4iFV9zG/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 29082335,
+        "modified_utc": "2026-12-03T01:17:20.154Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1Notg6u5qq95lAExI3uRZubl2E4iFV9zG --out /tmp/open-ppr-tile_stage4_24h_2008.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2008.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2009.tar.zst",
+        "drive_id": "19TJVS37NrRNa0pLtTznwcsmkhEJenU1D",
+        "drive_url": "https://drive.google.com/file/d/19TJVS37NrRNa0pLtTznwcsmkhEJenU1D/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 7703061,
+        "modified_utc": "2026-12-03T01:19:51.905Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 19TJVS37NrRNa0pLtTznwcsmkhEJenU1D --out /tmp/open-ppr-tile_stage4_24h_2009.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2009.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2010.tar.zst",
+        "drive_id": "1t_3z7ozXt7cLzxYpWoK2JIJrDfg_VQ6w",
+        "drive_url": "https://drive.google.com/file/d/1t_3z7ozXt7cLzxYpWoK2JIJrDfg_VQ6w/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 30743601,
+        "modified_utc": "2026-12-03T01:22:29.966Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1t_3z7ozXt7cLzxYpWoK2JIJrDfg_VQ6w --out /tmp/open-ppr-tile_stage4_24h_2010.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2010.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2011.tar.zst",
+        "drive_id": "1XEzyjJsNMdJhJWPeqBbfmGtndNro1XGc",
+        "drive_url": "https://drive.google.com/file/d/1XEzyjJsNMdJhJWPeqBbfmGtndNro1XGc/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 30958744,
+        "modified_utc": "2026-12-03T01:25:04.176Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1XEzyjJsNMdJhJWPeqBbfmGtndNro1XGc --out /tmp/open-ppr-tile_stage4_24h_2011.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2011.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2012.tar.zst",
+        "drive_id": "1MwBOS9pXKk51I8JcjBG1k-98Ed5GBQeO",
+        "drive_url": "https://drive.google.com/file/d/1MwBOS9pXKk51I8JcjBG1k-98Ed5GBQeO/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 28294673,
+        "modified_utc": "2026-12-03T01:27:38.920Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1MwBOS9pXKk51I8JcjBG1k-98Ed5GBQeO --out /tmp/open-ppr-tile_stage4_24h_2012.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2012.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2013.tar.zst",
+        "drive_id": "1OdcC46QM2iPj1CM5xECX7NulXWzOUUsS",
+        "drive_url": "https://drive.google.com/file/d/1OdcC46QM2iPj1CM5xECX7NulXWzOUUsS/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 32182447,
+        "modified_utc": "2026-12-03T01:30:12.562Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1OdcC46QM2iPj1CM5xECX7NulXWzOUUsS --out /tmp/open-ppr-tile_stage4_24h_2013.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2013.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2014.tar.zst",
+        "drive_id": "1NqMNE4U_SIj92cYTSviGOKtE1FW1di8O",
+        "drive_url": "https://drive.google.com/file/d/1NqMNE4U_SIj92cYTSviGOKtE1FW1di8O/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 34702053,
+        "modified_utc": "2026-12-03T01:32:46.935Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1NqMNE4U_SIj92cYTSviGOKtE1FW1di8O --out /tmp/open-ppr-tile_stage4_24h_2014.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2014.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2015.tar.zst",
+        "drive_id": "1n0wdr6JZeehvgvcOWjrF66LBioulQTZ8",
+        "drive_url": "https://drive.google.com/file/d/1n0wdr6JZeehvgvcOWjrF66LBioulQTZ8/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 33357973,
+        "modified_utc": "2026-12-03T01:35:21.462Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1n0wdr6JZeehvgvcOWjrF66LBioulQTZ8 --out /tmp/open-ppr-tile_stage4_24h_2015.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2015.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2016.tar.zst",
+        "drive_id": "15oMi7LmBogTtugQgfObTVKBhbK-s6cAy",
+        "drive_url": "https://drive.google.com/file/d/15oMi7LmBogTtugQgfObTVKBhbK-s6cAy/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 29272140,
+        "modified_utc": "2026-12-03T01:39:21.893Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 15oMi7LmBogTtugQgfObTVKBhbK-s6cAy --out /tmp/open-ppr-tile_stage4_24h_2016.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2016.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2017.tar.zst",
+        "drive_id": "1LJbmYk2QRVWsFKrkIOnn-q2Zr8x2GW4Q",
+        "drive_url": "https://drive.google.com/file/d/1LJbmYk2QRVWsFKrkIOnn-q2Zr8x2GW4Q/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 34414104,
+        "modified_utc": "2026-12-03T01:42:01.764Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1LJbmYk2QRVWsFKrkIOnn-q2Zr8x2GW4Q --out /tmp/open-ppr-tile_stage4_24h_2017.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2017.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2018.tar.zst",
+        "drive_id": "1Bx4fwHQjzm3ZWWd_NEXT5fGxciXlQn6K",
+        "drive_url": "https://drive.google.com/file/d/1Bx4fwHQjzm3ZWWd_NEXT5fGxciXlQn6K/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 37504369,
+        "modified_utc": "2026-12-03T01:44:36.770Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1Bx4fwHQjzm3ZWWd_NEXT5fGxciXlQn6K --out /tmp/open-ppr-tile_stage4_24h_2018.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2018.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2019.tar.zst",
+        "drive_id": "1_rNq_qz-GYo99HL0taqnw7wWwda_r5wi",
+        "drive_url": "https://drive.google.com/file/d/1_rNq_qz-GYo99HL0taqnw7wWwda_r5wi/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 40357898,
+        "modified_utc": "2026-12-03T01:47:12.584Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1_rNq_qz-GYo99HL0taqnw7wWwda_r5wi --out /tmp/open-ppr-tile_stage4_24h_2019.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2019.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2020.tar.zst",
+        "drive_id": "1L0IXdLLtJgoCssGjG5n-xmCwPAFhx7Sq",
+        "drive_url": "https://drive.google.com/file/d/1L0IXdLLtJgoCssGjG5n-xmCwPAFhx7Sq/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 35703734,
+        "modified_utc": "2026-12-03T01:49:47.431Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1L0IXdLLtJgoCssGjG5n-xmCwPAFhx7Sq --out /tmp/open-ppr-tile_stage4_24h_2020.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2020.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2021.tar.zst",
+        "drive_id": "1mqB1PgS91SaR6B5PZroO-4XRHN1hvYEY",
+        "drive_url": "https://drive.google.com/file/d/1mqB1PgS91SaR6B5PZroO-4XRHN1hvYEY/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 38445460,
+        "modified_utc": "2026-12-03T01:52:21.374Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1mqB1PgS91SaR6B5PZroO-4XRHN1hvYEY --out /tmp/open-ppr-tile_stage4_24h_2021.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2021.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2022.tar.zst",
+        "drive_id": "1HZqHaFA_K60dagDZ0SoKQS6sD8w-IS6s",
+        "drive_url": "https://drive.google.com/file/d/1HZqHaFA_K60dagDZ0SoKQS6sD8w-IS6s/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 39409633,
+        "modified_utc": "2026-12-03T01:55:01.079Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1HZqHaFA_K60dagDZ0SoKQS6sD8w-IS6s --out /tmp/open-ppr-tile_stage4_24h_2022.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2022.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2023.tar.zst",
+        "drive_id": "1YRxkPClXYurNEOVElL2lBwOnYeW8PQaH",
+        "drive_url": "https://drive.google.com/file/d/1YRxkPClXYurNEOVElL2lBwOnYeW8PQaH/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 42808203,
+        "modified_utc": "2026-12-03T01:57:35.808Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1YRxkPClXYurNEOVElL2lBwOnYeW8PQaH --out /tmp/open-ppr-tile_stage4_24h_2023.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2023.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2024.tar.zst",
+        "drive_id": "1UjIz6UHEV0C8vBfO-Jn15FlHKK2bL6CR",
+        "drive_url": "https://drive.google.com/file/d/1UjIz6UHEV0C8vBfO-Jn15FlHKK2bL6CR/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 42122856,
+        "modified_utc": "2026-12-03T02:00:10.471Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1UjIz6UHEV0C8vBfO-Jn15FlHKK2bL6CR --out /tmp/open-ppr-tile_stage4_24h_2024.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2024.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2025.tar.zst",
+        "drive_id": "1mZOE0jrL42oqSO8gW9y7pnQTbC5qcC1f",
+        "drive_url": "https://drive.google.com/file/d/1mZOE0jrL42oqSO8gW9y7pnQTbC5qcC1f/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 41455789,
+        "modified_utc": "2026-12-03T02:02:43.835Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1mZOE0jrL42oqSO8gW9y7pnQTbC5qcC1f --out /tmp/open-ppr-tile_stage4_24h_2025.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2025.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_stage4_24h_2026.tar.zst",
+        "drive_id": "1zvVGl9lFN1yI4R6672TIv1AodgHC7yH_",
+        "drive_url": "https://drive.google.com/file/d/1zvVGl9lFN1yI4R6672TIv1AodgHC7yH_/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 36948452,
+        "modified_utc": "2026-12-03T02:05:05.305Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1zvVGl9lFN1yI4R6672TIv1AodgHC7yH_ --out /tmp/open-ppr-tile_stage4_24h_2026.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_stage4_24h_2026.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_radar_interp_mrms_2015_2020.tar.zst",
+        "drive_id": "10jF7Qeqrdrhxe-eygDWPvW9umad4fVBq",
+        "drive_url": "https://drive.google.com/file/d/10jF7Qeqrdrhxe-eygDWPvW9umad4fVBq/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 410402046,
+        "uncompressed_bytes": 2713519974,
+        "file_count": 2013,
+        "sha256": "d9976c315deeba0ffc166d1e13ede8b72fabc47a0d218be915270b08f666f0a0",
+        "modified_utc": "2026-12-18T22:03:28Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 10jF7Qeqrdrhxe-eygDWPvW9umad4fVBq --out /tmp/open-ppr-tile_radar_interp_mrms_2015_2020.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_radar_interp_mrms_2015_2020.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_radar_interp_mrms_2021_2026.tar.zst",
+        "drive_id": "1LLGXtdhBdQ4g73oIfCxcH5EuF0nzJCow",
+        "drive_url": "https://drive.google.com/file/d/1LLGXtdhBdQ4g73oIfCxcH5EuF0nzJCow/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 327631077,
+        "uncompressed_bytes": 2853711766,
+        "file_count": 2117,
+        "sha256": "725bca38197d144565d8bc7b54db3c1ff0fba4123808b1cf2a63705079ad9314",
+        "modified_utc": "2026-12-18T22:03:13Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1LLGXtdhBdQ4g73oIfCxcH5EuF0nzJCow --out /tmp/open-ppr-tile_radar_interp_mrms_2021_2026.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_radar_interp_mrms_2021_2026.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_radar_interp_stage4_2002_2009.tar.zst",
+        "drive_id": "1JPcqQRlc8v5P14xYTHv3avww5vVuAXDF",
+        "drive_url": "https://drive.google.com/file/d/1JPcqQRlc8v5P14xYTHv3avww5vVuAXDF/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 354168546,
+        "uncompressed_bytes": 3423914920,
+        "file_count": 2540,
+        "sha256": "baad941ea485f9033a5c3f725609ad58d42fcbdb783ce59e3813f48323e8adc1",
+        "modified_utc": "2026-12-18T22:02:56Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1JPcqQRlc8v5P14xYTHv3avww5vVuAXDF --out /tmp/open-ppr-tile_radar_interp_stage4_2002_2009.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_radar_interp_stage4_2002_2009.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_radar_interp_stage4_2010_2017.tar.zst",
+        "drive_id": "1GzFCIZ-5zjT8vPVQFSsAlnSN1JbxpSuM",
+        "drive_url": "https://drive.google.com/file/d/1GzFCIZ-5zjT8vPVQFSsAlnSN1JbxpSuM/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 451324276,
+        "uncompressed_bytes": 3938850156,
+        "file_count": 2922,
+        "sha256": "387b2a47dd3ed820fd9ba71001a2b4b5225c77cb9fe51c240f4708e09bfaa9bd",
+        "modified_utc": "2026-12-18T22:03:27Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1GzFCIZ-5zjT8vPVQFSsAlnSN1JbxpSuM --out /tmp/open-ppr-tile_radar_interp_stage4_2010_2017.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_radar_interp_stage4_2010_2017.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_radar_interp_stage4_2018_2026.tar.zst",
+        "drive_id": "1ZtLVSRd94X5Fz2S4qab6oyBXpj4YANpM",
+        "drive_url": "https://drive.google.com/file/d/1ZtLVSRd94X5Fz2S4qab6oyBXpj4YANpM/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 495588122,
+        "uncompressed_bytes": 4390429486,
+        "file_count": 3257,
+        "sha256": "7c1612e222af7f76aae60eef6af49637a0c8d9c4af290409748b0fae0ed6dc49",
+        "modified_utc": "2026-12-18T22:03:44Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1ZtLVSRd94X5Fz2S4qab6oyBXpj4YANpM --out /tmp/open-ppr-tile_radar_interp_stage4_2018_2026.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_radar_interp_stage4_2018_2026.tar.zst -C ."
+      },
+      {
+        "name": "open-ppr-tile_radar_interp_tables_and_manifests.tar.zst",
+        "drive_id": "1qlFYvw7ORCNagkdoctB5_j0zCIKLpdpO",
+        "drive_url": "https://drive.google.com/file/d/1qlFYvw7ORCNagkdoctB5_j0zCIKLpdpO/view",
+        "drive_folder": "07_open-ppr-tile-caches/radar_precip",
+        "drive_folder_id": "1WdH_hpbNrKvx9jy6ETUibG6lF2fFO-ge",
+        "bytes": 27449574,
+        "uncompressed_bytes": 40460747,
+        "file_count": 43,
+        "sha256": "3bf837ba50a18186efe7059dac5814fadc86b52397604ef14e96f53e0a4edac0",
+        "modified_utc": "2026-12-18T22:03:31Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1qlFYvw7ORCNagkdoctB5_j0zCIKLpdpO --out /tmp/open-ppr-tile_radar_interp_tables_and_manifests.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_radar_interp_tables_and_manifests.tar.zst -C ."
+      }
+    ]
+  }
+}

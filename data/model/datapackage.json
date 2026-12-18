@@ -1,0 +1,554 @@
+{
+  "profile": "data-package",
+  "name": "open-ppr-tile-model",
+  "title": "Focus Glacial-Till Dataset, GLM/GAM Predictions, & 6-Epoch Monotonic HMM Outputs",
+  "description": "Modeling feature table (9,567 quarters across 4 pure glacial-till counties) and final Census-anchored 1997-2022 monotonic HMM posteriors, GeoPackages, and validation JSON summaries.",
+  "typical_use": {
+    "local_status": "active_local_and_backed_up",
+    "consumers": [
+      "src/model/dataset_builder.R",
+      "src/model/train_predict_tile_model.R",
+      "src/model/monotonic_hmm.R"
+    ],
+    "restore_cli": "python scripts/restore_from_datapackage.py data/model/datapackage.json"
+  },
+  "resources": [
+    {
+      "name": "focus_till_dataset",
+      "path": "focus_till_dataset.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "county_name",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "unit_key",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "cx",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "cy",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "area_ha",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "spatial_block_10km",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "first_permit_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "permit_count",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "is_tiled_2022",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "is_tiled_2017",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "is_future_permit_after_17",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "is_future_permit_after_22",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "poorly_drained_share",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hydric_share",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "clay_pct",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "sand_pct",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ksat_r",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "slope_mu",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "twi_mean",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "twi_p90",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dep_depth_mean",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "slope_deg_mean",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "rel_elev_400m",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "local_relief_std",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "n_cult_yrs_08_25",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "is_corn_soy_modal",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "s2_spr_str_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_spr_ndmi_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_spr_lh_str_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_spr_lh_ndmi_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_sum_ndvi_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_sum_lh_ndvi_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_spr_lst_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_spr_lh_lst_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_spr_str_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_sum_ndvi_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_sum_lh_ndvi_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ds2_spr_str_22_17",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ds2_spr_ndmi_22_17",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ds2_sum_lh_ndvi_22_17",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dls_spr_lh_lst_22_02",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dls_sum_lh_ndvi_22_02",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_spr_str_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_spr_ndmi_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_spr_lh_str_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_spr_lh_ndmi_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_sum_ndvi_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_sum_lh_ndvi_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_spr_lst_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_spr_lh_lst_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_spr_str_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_sum_ndvi_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_sum_lh_ndvi_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dls_spr_lh_lst_17_02",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "dls_sum_lh_ndvi_17_02",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hydro_spr_surf_sat_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hydro_spr_wt_delta_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hydro_spr_surf_sat_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hydro_spr_wt_delta_2017",
+            "type": "number",
+            "arrow_type": "double"
+          }
+        ]
+      }
+    },
+    {
+      "name": "focus_till_hmm_1997_2022",
+      "path": "focus_till_hmm_1997_2022.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "county_name",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "unit_key",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "cx",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "cy",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "area_ha",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "first_permit_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "is_tiled_2022",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "is_future_permit_after_22",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "static_prior_tilt",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "prob_1997",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "prob_2002",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "prob_2007",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "prob_2012",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "prob_2017",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "prob_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "delta_prob_97_12",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "delta_prob_12_22",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "delta_prob_17_22",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "expected_install_year",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "modal_install_epoch",
+            "type": "integer",
+            "arrow_type": "int32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "focus_till_predictions",
+      "path": "focus_till_predictions.parquet",
+      "format": "parquet",
+      "schema": {
+        "fields": [
+          {
+            "name": "GEOID",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "county_name",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "unit_key",
+            "type": "string",
+            "arrow_type": "string"
+          },
+          {
+            "name": "cx",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "cy",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "area_ha",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "first_permit_year",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "is_tiled_2022",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "is_future_permit_after_22",
+            "type": "integer",
+            "arrow_type": "int32"
+          },
+          {
+            "name": "poorly_drained_share",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "hydric_share",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "twi_mean",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "s2_spr_str_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "ls_spr_lst_2022",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "prob_glm_raw",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "prob_gam_raw",
+            "type": "number",
+            "arrow_type": "double"
+          },
+          {
+            "name": "prob_glm_census_cal",
+            "type": "number",
+            "arrow_type": "double"
+          }
+        ]
+      }
+    }
+  ],
+  "x-archive": {
+    "backup_backend": "google_drive",
+    "drive_folder_url": "https://drive.google.com/drive/folders/1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+    "archives": [
+      {
+        "name": "open-ppr-tile_model_wc_cal_2026-12-18.tar.zst",
+        "drive_id": "1ya47AqgNExapfLElPHV1BOkUn_VlQy3A",
+        "drive_url": "https://drive.google.com/file/d/1ya47AqgNExapfLElPHV1BOkUn_VlQy3A/view",
+        "drive_folder": "07_open-ppr-tile-caches",
+        "drive_folder_id": "1Fgwp5C2bjxOx5pfRFJTDlHPzxqgMT6TD",
+        "bytes": 8210232,
+        "uncompressed_bytes": 15913564,
+        "file_count": 15,
+        "sha256": "6425680ed4b19aa05bd4fbc407a3e6daa4dac9e5d3f941ace809799897789cec",
+        "modified_utc": "2026-12-18T22:03:30Z",
+        "extract_cwd": ".",
+        "restore_cmd": "gdrive readonly download 1ya47AqgNExapfLElPHV1BOkUn_VlQy3A --out /tmp/open-ppr-tile_model_wc_cal_2026-12-18.tar.zst && tar --zstd -xf /tmp/open-ppr-tile_model_wc_cal_2026-12-18.tar.zst -C ."
+      }
+    ]
+  }
+}
